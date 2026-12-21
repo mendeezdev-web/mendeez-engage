@@ -4,7 +4,7 @@ import 'server-only'
 //   * authorizeAdmin  - dashboard users (Settings -> API etc.): signed `mdz_session` cookie, or a Supabase user JWT (Bearer)
 // Webhooks verify signatures inside their own routes; cron/drain use requireCronSecret (./cron-auth).
 import { after } from 'next/server'
-import { jwtVerify } from 'jose'
+import { createRemoteJWKSet, decodeProtectedHeader, jwtVerify, type JWTPayload } from 'jose'
 import { getDb } from '@/server/db/client'
 import type { Db } from '@/server/db/rest'
 import { sha256Hex } from '@/server/lib/crypto'
@@ -50,12 +50,25 @@ const FROM_DB_ROLE: Record<string, Role> = {
   admin: 'admin', marketing_manager: 'manager', marketing_executive: 'executive', support_agent: 'support', viewer: 'viewer',
 }
 
+// Supabase signs user JWTs with an asymmetric key; the public keys are published at <project>/auth/v1/.well-known/jwks.json.
+// jose caches them and refetches when the key id changes, so no secret is needed.
+let jwks: { url: string; keys: ReturnType<typeof createRemoteJWKSet> } | null = null
+function supabaseKeys(authUrl: string) {
+  const url = `${authUrl}/.well-known/jwks.json`
+  if (!jwks || jwks.url !== url) jwks = { url, keys: createRemoteJWKSet(new URL(url)) }
+  return jwks.keys
+}
+
 async function userFromBearer(req: Request, db: Db): Promise<AdminUser | null> {
   const token = /^Bearer\s+(.+)$/i.exec(req.headers.get('authorization') ?? '')?.[1]?.trim()
-  const secret = process.env.SUPABASE_JWT_SECRET
-  if (!token || !secret) return null
+  const base = (process.env.SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL ?? '').replace(/\/+$/, '')
+  if (!token || !base) return null
   try {
-    const { payload } = await jwtVerify(token, new TextEncoder().encode(secret), { algorithms: ['HS256'] })
+    const authUrl = `${base}/auth/v1`
+    const legacySecret = process.env.SUPABASE_JWT_SECRET // optional: only for projects still on the old shared-secret (HS256) keys
+    const { payload } = decodeProtectedHeader(token).alg === 'HS256'
+      ? legacySecret ? await jwtVerify(token, new TextEncoder().encode(legacySecret), { algorithms: ['HS256'], audience: 'authenticated' }) : { payload: {} as JWTPayload }
+      : await jwtVerify(token, supabaseKeys(authUrl), { algorithms: ['ES256', 'RS256'], issuer: authUrl, audience: 'authenticated' })
     if (!payload.sub) return null
     const [u] = await db.select<{ id: string; email: string; role: string; active: boolean }>('app_users', { where: { id: payload.sub }, limit: 1 })
     const role = u && u.active ? FROM_DB_ROLE[u.role] : undefined

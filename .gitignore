@@ -4,3 +4,6 @@ next-env.d.ts
 *.tsbuildinfo
 .env*.local
 docs/DEMO_ACCOUNTS.md
+
+# backend (Supabase migrations and config) stays local
+/backend/

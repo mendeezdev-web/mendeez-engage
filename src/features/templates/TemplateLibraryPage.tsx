@@ -22,9 +22,8 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { templates as baseTemplates } from '@/data/mock'
 import type { Channel, Template } from '@/data/types'
-import { WA_REJECTION, extraTemplates, folders as baseFolders } from './data'
+import { folders as baseFolders, sampleVars, starterTemplates } from './data'
 import { READY_MADE, docForTemplate } from './email/seeds'
 import { renderEmailHtml } from './email/render'
 import type { EmailDoc } from './email/model'
@@ -39,7 +38,7 @@ const CHANNELS: { id: Channel; label: string; icon: typeof Mail }[] = [
   { id: 'whatsapp', label: 'WhatsApp', icon: MessageCircle }, { id: 'sms', label: 'SMS', icon: MessageSquare }, { id: 'email', label: 'Email', icon: Mail },
   { id: 'push', label: 'Web Push', icon: Bell }, { id: 'popup', label: 'Web Pop-up', icon: LayoutTemplate },
 ]
-const BUILT_IN = [...baseTemplates, ...extraTemplates]
+const BUILT_IN = starterTemplates
 
 type Row = Template & { reason?: string }
 
@@ -85,13 +84,16 @@ export default function TemplateLibraryPage() {
       name: over.names[t.id] ?? t.name,
       folder: over.folder[t.id] ?? t.folder,
       status: t.channel === 'whatsapp' ? (wa[t.id] && 'status' in wa[t.id] ? wa[t.id].status : t.status) : undefined,
-      reason: t.channel === 'whatsapp' ? (wa[t.id]?.reason ?? WA_REJECTION[t.id]) : undefined,
+      reason: t.channel === 'whatsapp' ? wa[t.id]?.reason : undefined,
     }))
   }, [user, over, wa])
 
   const countBy = (c: Channel) => all.filter((t) => t.channel === c).length
   const inChannel = all.filter((t) => t.channel === channel)
-  const visible = inChannel.filter((t) => (folder === 'All' || t.folder === folder) && (status === 'all' || t.status === status) && (!q || `${t.name} ${t.preview} ${t.subject ?? ''}`.toLowerCase().includes(q.toLowerCase())))
+  const visible = inChannel.filter((t) => (folder === 'All' || t.folder === folder) && (status === 'all' || (status === 'draft' ? !t.status : t.status === status)) && (!q || `${t.name} ${t.preview} ${t.subject ?? ''}`.toLowerCase().includes(q.toLowerCase())))
+  const userIds = new Set(user.map((u) => u.id))
+  const starters = visible.filter((t) => !userIds.has(t.id))
+  const mine = visible.filter((t) => userIds.has(t.id))
   const allFolders = Array.from(new Set([...folderList, ...inChannel.map((t) => t.folder)]))
 
   const open = (t: Row) => {
@@ -110,7 +112,7 @@ export default function TemplateLibraryPage() {
   }
   const setOverrides = (fn: (o: Overrides) => Overrides) => { const next = fn(over); setOver(next); writeOverrides(next) }
   const duplicate = (t: Row) => {
-    const copy: Template = { id: uid('dup'), name: `${t.name} (copy)`, channel: t.channel, folder: t.folder, language: t.language, subject: t.subject, preview: t.preview, updatedAt: '2026-12-20' }
+    const copy: Template = { id: uid('dup'), name: `${t.name} (copy)`, channel: t.channel, folder: t.folder, language: t.language, subject: t.subject, preview: t.preview, updatedAt: new Date().toISOString().slice(0, 10) }
     upsertUserTemplate(copy)
     // seed the designer draft so the duplicate opens with the same design, even if the original was never opened
     try {
@@ -137,6 +139,39 @@ export default function TemplateLibraryPage() {
     writeCustomFolders(custom); setFolderList(readFolders(baseFolders)); setFolder(n); setFolderName(''); setFolderOpen(false)
     toast.success(`Folder "${n}" created`)
   }
+
+  const card = (t: Row) => (
+                <Card key={t.id} className="gap-0 overflow-hidden py-0">
+                  <Tile className="block h-44 overflow-hidden rounded-none border-0 border-b bg-muted p-0" onClick={() => open(t)} aria-label={`Open ${t.name}`}><Thumb t={t} /></Tile>
+                  <CardContent className="space-y-2 p-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <Button type="button" variant="ghost" className="h-auto min-w-0 flex-col items-start gap-0 px-1 py-0.5 text-left font-normal" onClick={() => open(t)}><span className="w-full truncate font-medium"><Bidi>{t.name}</Bidi></span><span className="w-full truncate text-xs text-muted-foreground"><Bidi>{t.subject ?? t.preview}</Bidi></span></Button>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="-mt-1 -mr-1.5" aria-label={`Actions for ${t.name}`} />}><MoreVertical /></DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-44">
+                          <DropdownMenuItem onClick={() => setPreview(t)}><Eye /> Preview</DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => open(t)}><Pencil /> Edit</DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => duplicate(t)}><Copy /> Duplicate</DropdownMenuItem>
+                          <DropdownMenuSub>
+                            <DropdownMenuSubTrigger><FolderInput /> Move to folder</DropdownMenuSubTrigger>
+                            <DropdownMenuSubContent>{allFolders.map((f) => <DropdownMenuItem key={f} onClick={() => move(t, f)}>{f}</DropdownMenuItem>)}</DropdownMenuSubContent>
+                          </DropdownMenuSub>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem variant="destructive" onClick={() => setDelTpl(t)}><Trash2 /> Delete</DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <ChannelBadge channel={t.channel} />
+                      {t.channel === 'whatsapp' && <StatusBadge status={t.status ?? 'draft'} />}
+                      <Badge variant="outline" className="font-normal"><Folder aria-hidden /> {t.folder}</Badge>
+                      <Badge variant="outline" className="font-normal">{t.language}</Badge>
+                    </div>
+                    {t.channel === 'whatsapp' && t.status === 'rejected' && <p className="line-clamp-2 text-xs text-destructive" title={t.reason}>{t.reason ?? 'Rejected by Meta. Open to see why.'}</p>}
+                    <div className="text-xs text-muted-foreground tabular-nums">{userIds.has(t.id) ? `Updated ${t.updatedAt}` : 'Starter template'}</div>
+                  </CardContent>
+                </Card>
+  )
 
   return (
     <>
@@ -166,7 +201,7 @@ export default function TemplateLibraryPage() {
           <FilterBar sticky={false} className="mb-4">
             <div className="relative w-full max-w-sm"><Search className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted-foreground" aria-hidden /><Input className="pl-8" aria-label="Search templates" placeholder="Search templates" value={q} onChange={(e) => setQ(e.target.value)} /></div>
             {channel === 'whatsapp' && (
-              <SegField aria-label="Approval status" value={status} onChange={setStatus} options={[{ value: 'all', label: 'All' }, { value: 'approved', label: 'Approved' }, { value: 'pending', label: 'Pending' }, { value: 'rejected', label: 'Rejected' }]} />
+              <SegField aria-label="Approval status" value={status} onChange={setStatus} options={[{ value: 'all', label: 'All' }, { value: 'draft', label: 'Draft' }, { value: 'approved', label: 'Approved' }, { value: 'pending', label: 'Pending' }, { value: 'rejected', label: 'Rejected' }]} />
             )}
           </FilterBar>
 
@@ -183,39 +218,19 @@ export default function TemplateLibraryPage() {
               )}
             </Card>
           ) : (
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-              {visible.map((t) => (
-                <Card key={t.id} className="gap-0 overflow-hidden py-0">
-                  <Tile className="block h-44 overflow-hidden rounded-none border-0 border-b bg-muted p-0" onClick={() => open(t)} aria-label={`Open ${t.name}`}><Thumb t={t} /></Tile>
-                  <CardContent className="space-y-2 p-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <Button type="button" variant="ghost" className="h-auto min-w-0 flex-col items-start gap-0 px-1 py-0.5 text-left font-normal" onClick={() => open(t)}><span className="w-full truncate font-medium"><Bidi>{t.name}</Bidi></span><span className="w-full truncate text-xs text-muted-foreground"><Bidi>{t.subject ?? t.preview}</Bidi></span></Button>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="-mt-1 -mr-1.5" aria-label={`Actions for ${t.name}`} />}><MoreVertical /></DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-44">
-                          <DropdownMenuItem onClick={() => setPreview(t)}><Eye /> Preview</DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => open(t)}><Pencil /> Edit</DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => duplicate(t)}><Copy /> Duplicate</DropdownMenuItem>
-                          <DropdownMenuSub>
-                            <DropdownMenuSubTrigger><FolderInput /> Move to folder</DropdownMenuSubTrigger>
-                            <DropdownMenuSubContent>{allFolders.map((f) => <DropdownMenuItem key={f} onClick={() => move(t, f)}>{f}</DropdownMenuItem>)}</DropdownMenuSubContent>
-                          </DropdownMenuSub>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem variant="destructive" onClick={() => setDelTpl(t)}><Trash2 /> Delete</DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <ChannelBadge channel={t.channel} />
-                      {t.channel === 'whatsapp' && <StatusBadge status={t.status ?? 'draft'} />}
-                      <Badge variant="outline" className="font-normal"><Folder aria-hidden /> {t.folder}</Badge>
-                      <Badge variant="outline" className="font-normal">{t.language}</Badge>
-                    </div>
-                    {t.channel === 'whatsapp' && t.status === 'rejected' && <p className="line-clamp-2 text-xs text-destructive" title={t.reason}>{t.reason ?? 'Rejected by Meta. Open to see why.'}</p>}
-                    <div className="text-xs text-muted-foreground tabular-nums">Updated {t.updatedAt}</div>
-                  </CardContent>
-                </Card>
-              ))}
+            <div className="space-y-8">
+              {starters.length > 0 && (
+                <section aria-label="Ready-made templates" className="space-y-3">
+                  <div><PanelHeading>Ready-made</PanelHeading><p className="text-xs text-muted-foreground">Starter templates that ship with Mendeez. Open one to edit your own copy of it.</p></div>
+                  <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{starters.map(card)}</div>
+                </section>
+              )}
+              <section aria-label="Your templates" className="space-y-3">
+                <PanelHeading>Your templates</PanelHeading>
+                {mine.length > 0
+                  ? <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{mine.map(card)}</div>
+                  : <Card><EmptyState icon={FileText} title="You have not created any templates yet" description="Duplicate a ready-made template or start a new one." action={<Button onClick={() => create(channel)}><Plus /> Create {CHANNELS.find((c) => c.id === channel)?.label} template</Button>} /></Card>}
+              </section>
             </div>
           )}
         </div>
@@ -267,7 +282,7 @@ export default function TemplateLibraryPage() {
 function emailHtmlFor(id: string): string {
   let doc: EmailDoc = docForTemplate(id)
   try { const raw = localStorage.getItem(`engage:email:${id}`); if (raw) doc = (JSON.parse(raw) as { doc: EmailDoc }).doc } catch { /* ignore */ }
-  return renderEmailHtml(doc, { vars: { first_name: 'Ayesha', name: 'Ayesha Khan', discount_code: 'WELCOME10', city: 'Lahore' } })
+  return renderEmailHtml(doc, { vars: sampleVars })
 }
 
 function Thumb({ t }: { t: Row }) {
@@ -279,7 +294,7 @@ function Thumb({ t }: { t: Row }) {
   const urdu = t.language === 'Urdu' || hasUrdu(t.preview)
   const textProps = { dir: urdu ? 'rtl' : 'ltr', lang: urdu ? 'ur' : undefined, className: urdu ? 'urdu' : undefined } as const
   if (t.channel === 'whatsapp') {
-    return <div className="flex size-full items-end bg-muted p-3"><div {...textProps} className={cn('max-w-[85%] rounded-lg rounded-tl-sm border bg-card p-2.5 text-xs', textProps.className)}><div className="line-clamp-4">{t.preview}</div><div className="mt-1 text-right text-xs text-muted-foreground tabular-nums">10:42</div></div></div>
+    return <div className="flex size-full items-end bg-muted p-3"><div {...textProps} className={cn('max-w-[85%] rounded-lg rounded-tl-sm border bg-card p-2.5 text-xs', textProps.className)}><div className="line-clamp-4">{t.preview}</div></div></div>
   }
   if (t.channel === 'sms') {
     return <div className="flex size-full flex-col justify-end gap-1 bg-muted p-3"><div className="text-xs text-muted-foreground">Mendeez</div><div {...textProps} className={cn('max-w-[85%] rounded-lg rounded-bl-sm border bg-card p-2.5 text-xs', textProps.className)}><div className="line-clamp-4">{t.preview}</div></div></div>
@@ -338,7 +353,7 @@ function TextEditorDialog({ state, folders, onClose, onSaved }: { state: { chann
     const id = state.tpl?.id ?? uid('utpl')
     const builtIn = state.tpl && BUILT_IN.some((b) => b.id === id)
     const finalId = builtIn ? uid('utpl') : id
-    upsertUserTemplate({ id: finalId, name: name.trim(), channel: state.channel, folder, language: language as Template['language'], subject: state.channel === 'push' ? title : undefined, preview: body, updatedAt: '2026-12-20' })
+    upsertUserTemplate({ id: finalId, name: name.trim(), channel: state.channel, folder, language: language as Template['language'], subject: state.channel === 'push' ? title : undefined, preview: body, updatedAt: new Date().toISOString().slice(0, 10) })
     if (builtIn) { const o = readOverrides(); writeOverrides({ ...o, deleted: [...o.deleted, id] }) }
     onSaved(); onClose(); toast.success('Template saved')
   }

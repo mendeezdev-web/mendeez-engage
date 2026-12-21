@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { fmtNum, fmtRs } from '@/data/mock'
+import { fmtNum, fmtRs } from '@/lib/format'
 import type { Channel } from '@/data/types'
 import { CITIES, fmtDate, getPool, phoneDigits } from './pool'
 import type { Profile } from './pool'
@@ -105,6 +105,17 @@ export default function ProfilesPage() {
   }
 
   const allOpt = (label: string, o: { value: string; label: string }[]) => [{ value: ALL, label }, ...o]
+
+  if (active.length === 0) {
+    return (
+      <div>
+        <PageHeader title="Customer profiles" description="One profile per customer, combining online and in-store data from every source." />
+        <SectionCard>
+          <EmptyState icon={Users} title="No customers yet" description="Import a CSV or connect Shopify to create customer profiles." action={<Button nativeButton={false} render={<Link href="/audience/upload" />}>Upload customer data</Button>} />
+        </SectionCard>
+      </div>
+    )
+  }
 
   return (
     <div>

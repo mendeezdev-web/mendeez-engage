@@ -8,7 +8,8 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { customers, fmtNum, fmtRs } from '@/data/mock'
+import { customers } from '@/data/collections'
+import { fmtNum, fmtRs } from '@/lib/format'
 import type { Conversation } from './data'
 
 const initials = (n: string) => n.split(' ').map((p) => p[0]).slice(0, 2).join('')
@@ -65,7 +66,7 @@ export function ProfilePanel({ conv }: { conv: Conversation }) {
         <div className="space-y-2 border-y py-3 text-sm">
           <p className="font-medium">No profile yet</p>
           <p className="text-xs text-muted-foreground">This number has not ordered or signed up. Creating a profile lets us match future activity.</p>
-          <Button variant="outline" onClick={() => toast.success(`Profile created for ${conv.phone}`)}><UserPlus /> Create profile</Button>
+          <Button variant="outline" onClick={() => toast.info('Profiles are created automatically from orders, sign-ups and uploads. This number has none yet.')}><UserPlus /> Create profile</Button>
         </div>
       )}
 

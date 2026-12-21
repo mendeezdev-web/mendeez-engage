@@ -1,5 +1,6 @@
 "use client"
 
+import { TODAY_ISO } from '@/lib/dates'
 import { useMemo, useState } from 'react'
 import { CalendarPlus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -103,7 +104,7 @@ function AddDateDialog({ onAdd, label = 'Add date' }: { onAdd: (o: Occasion) => 
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Spring collection launch" aria-invalid={!!error.name} {...textProps(name)} />
           </Field>
           <Field label="Date" error={error.date}>
-            <Input type="date" value={date} min="2026-12-20" onChange={(e) => setDate(e.target.value)} aria-invalid={!!error.date} />
+            <Input type="date" value={date} min={TODAY_ISO} onChange={(e) => setDate(e.target.value)} aria-invalid={!!error.date} />
           </Field>
           <Field label="Type">
             <SimpleSelect aria-label="Type" className="w-full" value={kind} onChange={(v) => setKind(v as Occasion['kind'])} options={[{ value: 'Custom', label: 'Custom date' }, { value: 'Sale', label: 'Sale' }, { value: 'Occasion', label: 'Occasion' }]} />

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Check, Download, KeyRound, Minus, Plus, Trash2 } from 'lucide-react'
 import { EmptyState } from '@/components/app/empty-state'
@@ -12,8 +12,9 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { CodeBlock, FieldRow, SettingCard, ToggleRow } from './shared'
-import { SimpleSelect } from '@/components/app/simple-select'
+import { users } from '@/lib/auth/users'
+import type { DemoUser } from '@/lib/auth/users'
+import { CodeBlock, FieldRow, SettingCard } from './shared'
 
 export const roles = ['Admin', 'Marketing manager', 'Marketing executive', 'Support agent', 'Viewer'] as const
 export type Role = (typeof roles)[number]
@@ -41,19 +42,14 @@ const permissions: { action: string; access: Record<Role, boolean | 'draft'> }[]
   { action: 'Manage users and billing', access: { Admin: true, 'Marketing manager': false, 'Marketing executive': false, 'Support agent': false, Viewer: false } },
 ]
 
-interface Member { id: string; name: string; email: string; role: Role; twoFA: boolean; lastActive: string; status: 'active' | 'invited' }
+interface Member { id: string; name: string; email: string; role: Role }
 
-const activity = [
-  { id: 'a1', user: 'Sameer', at: '2026-12-20 09:41', action: 'Published campaign "White Friday Early Access"', kind: 'send' },
-  { id: 'a2', user: 'Hira', at: '2026-12-20 09:12', action: 'Created draft campaign "Eid Collection Teaser" (AI-generated, prompt: "push teaser for VIP about Eid collection")', kind: 'ai' },
-  { id: 'a3', user: 'Sameer', at: '2026-12-19 17:30', action: 'Exported segment "VIP" to CSV (3,730 rows)', kind: 'export' },
-  { id: 'a4', user: 'Hira', at: '2026-12-19 15:02', action: 'Edited journey "Abandoned cart" (unpublished changes)', kind: 'edit' },
-  { id: 'a5', user: 'Zain', at: '2026-12-19 11:20', action: 'Closed 14 conversations in the inbox', kind: 'edit' },
-  { id: 'a6', user: 'Sameer', at: '2026-12-18 18:05', action: 'Changed frequency cap to 3 per week, 1 per day', kind: 'edit' },
-  { id: 'a7', user: 'Hira', at: '2026-12-18 10:44', action: 'Deleted segment "Test audience"', kind: 'delete' },
-  { id: 'a8', user: 'Sameer', at: '2026-12-17 16:10', action: 'Uploaded customer CSV "outlet-lahore-dec.csv" (2,140 rows)', kind: 'edit' },
-  { id: 'a9', user: 'Sameer', at: '2026-12-16 09:00', action: 'Invited Zain as Support agent', kind: 'edit' },
-]
+// Real login accounts (never the credentials).
+const roleLabel: Record<DemoUser['role'], Role> = { admin: 'Admin', manager: 'Marketing manager', executive: 'Marketing executive', support: 'Support agent', viewer: 'Viewer' }
+const members: Member[] = users.map((u) => ({ id: u.id, name: u.name, email: u.email, role: roleLabel[u.role] }))
+
+type LogEntry = { id: string; user: string; at: string; action: string; kind: string }
+const activity: LogEntry[] = []
 
 function Perm({ v }: { v: boolean | 'draft' }) {
   if (v === true) return <Check className="mx-auto size-4 text-success" aria-label="Allowed" />
@@ -62,70 +58,28 @@ function Perm({ v }: { v: boolean | 'draft' }) {
 }
 
 export function TeamSection() {
-  const [members, setMembers] = useState<Member[]>([
-    { id: 'u1', name: 'Sameer Malik', email: 'sameer@mendeez.com', role: 'Admin', twoFA: true, lastActive: 'Now', status: 'active' },
-    { id: 'u2', name: 'Hira Anwar', email: 'hira@mendeez.com', role: 'Marketing manager', twoFA: true, lastActive: '2 hours ago', status: 'active' },
-    { id: 'u3', name: 'Zain Abbas', email: 'zain@mendeez.com', role: 'Support agent', twoFA: false, lastActive: 'Yesterday', status: 'active' },
-    { id: 'u4', name: 'Maryam Sheikh', email: 'maryam@mendeez.com', role: 'Marketing executive', twoFA: true, lastActive: '3 days ago', status: 'active' },
-    { id: 'u5', name: 'Finance team', email: 'finance@mendeez.com', role: 'Viewer', twoFA: false, lastActive: '-', status: 'invited' },
-  ])
-  const [require2fa, setRequire2fa] = useState(true)
-  const [open, setOpen] = useState(false)
-  const [email, setEmail] = useState('')
-  const [role, setRole] = useState<Role>('Marketing executive')
-  const [err, setErr] = useState<string>()
   const [filter, setFilter] = useState('all')
-
-  function invite() {
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { setErr('Enter a valid email address'); return }
-    if (members.some((m) => m.email === email.toLowerCase())) { setErr('This person is already on the team'); return }
-    const name = email.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
-    setMembers((m) => [...m, { id: `u${Date.now()}`, name, email: email.toLowerCase(), role, twoFA: false, lastActive: '-', status: 'invited' }])
-    setOpen(false); setEmail(''); setErr(undefined)
-    toast.success(`Invitation sent to ${email}`)
-  }
-
-  const admins = members.filter((m) => m.role === 'Admin').length
-  function changeRole(m: Member, r: Role) {
-    if (m.role === 'Admin' && r !== 'Admin' && admins <= 1) { toast.error('There must be at least one Admin'); return }
-    setMembers((l) => l.map((x) => (x.id === m.id ? { ...x, role: r } : x)))
-    toast.success(`${m.name} is now ${r} (logged)`)
-  }
 
   const log = filter === 'all' ? activity : activity.filter((a) => a.kind === filter)
 
   return (
     <div className="space-y-6">
-      <SettingCard
-        title="Users"
-        description="Every action is recorded in the activity log with user and time."
-        action={<Button size="sm" onClick={() => setOpen(true)}><Plus /> Invite user</Button>}
-      >
+      <SettingCard title="Users" description="The accounts that can sign in. Roles are fixed per account for now; user management arrives with Supabase Auth.">
         <Table>
-          <TableHeader><TableRow><TableHead>User</TableHead><TableHead>Role</TableHead><TableHead>2FA</TableHead><TableHead>Last active</TableHead><TableHead className="w-10"><span className="sr-only">Actions</span></TableHead></TableRow></TableHeader>
+          <TableHeader><TableRow><TableHead>User</TableHead><TableHead>Email</TableHead><TableHead>Role</TableHead></TableRow></TableHeader>
           <TableBody>
             {members.map((m) => (
               <TableRow key={m.id}>
-                <TableCell>
-                  <p className="font-medium">{m.name} {m.status === 'invited' && <Badge variant="warning" className="ml-1">Invited</Badge>}</p>
-                  <p className="text-xs text-muted-foreground">{m.email}</p>
-                </TableCell>
-                <TableCell><SimpleSelect size="sm" aria-label={`Role for ${m.name}`} className="w-44" value={m.role} onChange={(v) => changeRole(m, v as Role)} options={roles.map((r) => ({ value: r, label: r }))} /></TableCell>
-                <TableCell>{m.twoFA ? <Badge variant="success">On</Badge> : <Badge variant={require2fa ? 'destructive' : 'outline'}>Off</Badge>}</TableCell>
-                <TableCell className="text-muted-foreground">{m.lastActive}</TableCell>
-                <TableCell>
-                  <Button variant="ghost" size="icon-sm" aria-label={`Remove ${m.name}`} onClick={() => {
-                    if (m.role === 'Admin' && admins <= 1) { toast.error('There must be at least one Admin'); return }
-                    setMembers((l) => l.filter((x) => x.id !== m.id)); toast(`${m.name} removed (logged)`)
-                  }}><Trash2 /></Button>
-                </TableCell>
+                <TableCell className="font-medium">{m.name}</TableCell>
+                <TableCell className="text-muted-foreground">{m.email}</TableCell>
+                <TableCell><Badge variant="secondary">{m.role}</Badge></TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
       </SettingCard>
 
-      <SettingCard title="Roles and permissions" description="Five roles. Admins can change a person's role in the table above.">
+      <SettingCard title="Roles and permissions" description="Five roles. Each user's role decides what they can open and do.">
         <dl className="divide-y border-y">
           {roles.map((r) => (
             <div key={r} className="grid gap-x-4 gap-y-0.5 py-2.5 sm:grid-cols-[180px_1fr]">
@@ -152,13 +106,8 @@ export function TeamSection() {
         </Table>
       </SettingCard>
 
-      <SettingCard title="Two-factor authentication" description="Login supports a time-based code from an authenticator app." onSave={() => toast.success('Security settings saved')}>
-        <ToggleRow title="Require 2FA for all users" description="Users without 2FA are asked to set it up at next login."><Switch checked={require2fa} onCheckedChange={setRequire2fa} /></ToggleRow>
-        <p className="text-sm text-muted-foreground">{members.filter((m) => m.twoFA).length} of {members.length} users have 2FA enabled.</p>
-      </SettingCard>
-
       <SettingCard title="Activity log" description="Every send, edit, export and delete, with user and time. AI-generated drafts are marked with the prompt that created them."
-        action={<Button size="sm" variant="outline" onClick={() => toast.success('Activity log exported (logged)')}><Download /> Export</Button>}>
+        action={<Button size="sm" variant="outline" disabled={activity.length === 0} onClick={() => toast.success('Activity log exported')}><Download /> Export</Button>}>
         <Tabs value={filter} onValueChange={(v) => setFilter(String(v))}>
           <TabsList>
             <TabsTrigger value="all">All</TabsTrigger>
@@ -179,45 +128,32 @@ export function TeamSection() {
                     <TableCell className="whitespace-normal">{a.kind === 'ai' && <Badge variant="secondary" className="mr-2">AI-generated</Badge>}{a.action}</TableCell>
                   </TableRow>
                 ))}
-                {log.length === 0 && <TableRow className="hover:bg-transparent"><TableCell colSpan={3}><EmptyState title="No activity of this type" description="Choose All to see every logged action." action={<Button variant="outline" onClick={() => setFilter('all')}>Show all activity</Button>} /></TableCell></TableRow>}
+                {log.length === 0 && <TableRow className="hover:bg-transparent"><TableCell colSpan={3}><EmptyState title="No activity logged yet" description="Sends, edits, exports and deletes are recorded here with the user and time once the backend is connected." /></TableCell></TableRow>}
               </TableBody>
             </Table>
           </TabsContent>
         </Tabs>
       </SettingCard>
 
-      <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) setErr(undefined) }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Invite a user</DialogTitle>
-            <DialogDescription>They will get an email with a link to set a password and enable 2FA.</DialogDescription>
-          </DialogHeader>
-          <FieldRow label="Email" htmlFor="inv-email" error={err}><Input id="inv-email" type="email" value={email} onChange={(e) => { setEmail(e.target.value); setErr(undefined) }} aria-invalid={!!err} /></FieldRow>
-          <FieldRow label="Role" hint={roleDescriptions[role]}><SimpleSelect value={role} onChange={(v) => setRole(v as Role)} options={roles.map((r) => ({ value: r, label: r }))} /></FieldRow>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button onClick={invite}>Send invitation</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   )
 }
 
-interface ApiKey { id: string; name: string; key: string; scopes: string[]; created: string; lastUsed: string }
+interface ApiKey { id: string; name: string; prefix: string; scopes: string[]; created: string; lastUsed: string }
 interface Hook { id: string; url: string; events: string[]; active: boolean; lastStatus: string }
+
+const day = (iso?: string | null) => (iso && !Number.isNaN(Date.parse(iso)) ? iso.slice(0, 10) : 'Never')
+interface KeyDto { id: string; name: string; key_prefix: string; scopes: string[]; created_at: string; last_used_at: string | null; revoked_at: string | null }
+interface HookDto { id: string; url: string; events: string[]; active: boolean; last_delivery?: { status: string } | null }
+const toKey = (k: KeyDto): ApiKey => ({ id: k.id, name: k.name, prefix: k.key_prefix, scopes: k.scopes, created: day(k.created_at), lastUsed: day(k.last_used_at) })
+const toHook = (h: HookDto): Hook => ({ id: h.id, url: h.url, events: h.events, active: h.active, lastStatus: h.last_delivery?.status ?? 'Never called' })
 
 const hookEvents = ['message.replied', 'message.delivered', 'message.failed', 'order.confirmation.answered', 'profile.updated', 'unsubscribed']
 const scopes = ['events:write', 'profiles:write', 'profiles:read', 'segments:read']
 
 export function ApiSection() {
-  const [keys, setKeys] = useState<ApiKey[]>([
-    { id: 'k1', name: 'Website chatbot', key: 'mdz_live_8f3a91c2d7e04b19a6c5', scopes: ['events:write', 'profiles:write'], created: '2026-09-02', lastUsed: '2 minutes ago' },
-    { id: 'k2', name: 'GTECH outlets', key: 'mdz_live_51b7c0ee9a2f4d38b1a0', scopes: ['events:write'], created: '2026-10-12', lastUsed: 'Today 03:00' },
-  ])
-  const [hooks, setHooks] = useState<Hook[]>([
-    { id: 'h1', url: 'https://oms.mendeez.com/hooks/engage', events: ['order.confirmation.answered', 'message.replied'], active: true, lastStatus: '200 OK, 12 min ago' },
-  ])
+  const [keys, setKeys] = useState<ApiKey[]>([])
+  const [hooks, setHooks] = useState<Hook[]>([])
   const [keyOpen, setKeyOpen] = useState(false)
   const [keyName, setKeyName] = useState('')
   const [keyScopes, setKeyScopes] = useState<string[]>(['events:write'])
@@ -227,25 +163,52 @@ export function ApiSection() {
   const [hookSel, setHookSel] = useState<string[]>(['message.replied'])
   const [hookErr, setHookErr] = useState<string>()
 
-  const mask = (k: string) => `${k.slice(0, 9)}${'•'.repeat(14)}${k.slice(-4)}`
+  const mask = (prefix: string) => `${prefix}${'•'.repeat(14)}`
+
+  // Real keys and webhooks come from the backend; until it is connected the lists stay empty.
+  useEffect(() => {
+    void fetch('/api/admin/api-keys').then((r) => (r.ok ? r.json() : null)).then((d: { keys?: KeyDto[] } | null) => { if (d?.keys) setKeys(d.keys.filter((k) => !k.revoked_at).map(toKey)) }).catch(() => {})
+    void fetch('/api/admin/webhooks').then((r) => (r.ok ? r.json() : null)).then((d: { webhooks?: HookDto[] } | null) => { if (d?.webhooks) setHooks(d.webhooks.map(toHook)) }).catch(() => {})
+  }, [])
   const toggle = (arr: string[], v: string) => (arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v])
 
-  function createKey() {
+  async function createKey() {
     if (!keyName.trim()) { setKeyErr('Name should not be empty'); return }
     if (!keyScopes.length) { setKeyErr('Pick at least one scope'); return }
-    const k = `mdz_live_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`
-    setKeys((l) => [...l, { id: `k${Date.now()}`, name: keyName.trim(), key: k, scopes: keyScopes, created: '2026-12-20', lastUsed: 'Never' }])
-    setKeyOpen(false); setKeyName(''); setKeyScopes(['events:write']); setKeyErr(undefined)
-    void navigator.clipboard?.writeText(k)
-    toast.success('API key created and copied. It is shown in full only now, so store it safely.')
+    try {
+      const r = await fetch('/api/admin/api-keys', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: keyName.trim(), scopes: keyScopes }) })
+      const d = (await r.json().catch(() => null)) as (KeyDto & { key?: string; error?: string }) | null
+      if (!r.ok || !d?.key) { toast.error(d?.error ?? 'Could not create the key. Check that the backend is connected.'); return }
+      setKeys((l) => [toKey(d), ...l])
+      setKeyOpen(false); setKeyName(''); setKeyScopes(['events:write']); setKeyErr(undefined)
+      void navigator.clipboard?.writeText(d.key)
+      toast.success('API key created and copied. It is shown in full only now, so store it safely.')
+    } catch { toast.error('Could not reach the server.') }
   }
 
-  function createHook() {
+  async function revokeKey(k: ApiKey) {
+    const r = await fetch(`/api/admin/api-keys/${k.id}`, { method: 'DELETE' }).catch(() => null)
+    if (!r?.ok) { toast.error('Could not revoke the key.'); return }
+    setKeys((l) => l.filter((x) => x.id !== k.id)); toast('Key revoked (logged)')
+  }
+
+  async function createHook() {
     if (!/^https:\/\/[^\s/]+\.[^\s]+$/.test(hookUrl)) { setHookErr('Enter a valid https:// URL'); return }
     if (!hookSel.length) { setHookErr('Pick at least one event'); return }
-    setHooks((l) => [...l, { id: `h${Date.now()}`, url: hookUrl, events: hookSel, active: true, lastStatus: 'Never called' }])
-    setHookOpen(false); setHookUrl(''); setHookSel(['message.replied']); setHookErr(undefined)
-    toast.success('Webhook added')
+    try {
+      const r = await fetch('/api/admin/webhooks', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: hookUrl, events: hookSel, active: true }) })
+      const d = (await r.json().catch(() => null)) as (HookDto & { secret?: string; error?: string }) | null
+      if (!r.ok || !d?.id) { toast.error(d?.error ?? 'Could not add the webhook. Check that the backend is connected.'); return }
+      setHooks((l) => [toHook(d), ...l])
+      setHookOpen(false); setHookUrl(''); setHookSel(['message.replied']); setHookErr(undefined)
+      toast.success('Webhook added. The signing secret is shown only once on creation.')
+    } catch { toast.error('Could not reach the server.') }
+  }
+
+  async function deleteHook(h: Hook) {
+    const r = await fetch(`/api/admin/webhooks/${h.id}`, { method: 'DELETE' }).catch(() => null)
+    if (!r?.ok) { toast.error('Could not delete the webhook.'); return }
+    setHooks((l) => l.filter((x) => x.id !== h.id)); toast('Webhook deleted (logged)')
   }
 
   return (
@@ -257,13 +220,13 @@ export function ApiSection() {
             {keys.map((k) => (
               <TableRow key={k.id}>
                 <TableCell className="font-medium">{k.name}</TableCell>
-                <TableCell className="font-mono text-xs">{mask(k.key)}</TableCell>
+                <TableCell className="font-mono text-xs">{mask(k.prefix)}</TableCell>
                 <TableCell><div className="flex flex-wrap gap-1">{k.scopes.map((s) => <Badge key={s} variant="outline">{s}</Badge>)}</div></TableCell>
                 <TableCell className="tabular-nums">{k.created}</TableCell>
                 <TableCell className="text-muted-foreground">{k.lastUsed}</TableCell>
                 <TableCell>
                   <div className="flex">
-                    <Button variant="ghost" size="icon-sm" aria-label={`Revoke key ${k.name}`} onClick={() => { setKeys((l) => l.filter((x) => x.id !== k.id)); toast('Key revoked (logged)') }}><Trash2 /></Button>
+                    <Button variant="ghost" size="icon-sm" aria-label={`Revoke key ${k.name}`} onClick={() => void revokeKey(k)}><Trash2 /></Button>
                   </div>
                 </TableCell>
               </TableRow>
@@ -273,7 +236,7 @@ export function ApiSection() {
         </Table>
         <CodeBlock>{`POST https://api.mendeez.com/v1/events
 Authorization: Bearer mdz_live_...
-{ "event": "Chatbot Lead Captured", "phone": "+92 300 1234567", "properties": { "intent": "order_status" } }`}</CodeBlock>
+{ "event": "Chatbot Lead Captured", "phone": "+92 3xx xxxxxxx", "properties": { "intent": "order_status" } }`}</CodeBlock>
       </SettingCard>
 
       <SettingCard title="Outgoing webhooks" description="Let other systems, such as the OMS, react to replies and events." action={<Button size="sm" onClick={() => setHookOpen(true)}><Plus /> Add webhook</Button>}>
@@ -288,8 +251,8 @@ Authorization: Bearer mdz_live_...
                 <TableCell><Switch size="sm" aria-label={`Active: ${h.url}`} checked={h.active} onCheckedChange={(c) => setHooks((l) => l.map((x) => (x.id === h.id ? { ...x, active: c } : x)))} /></TableCell>
                 <TableCell>
                   <div className="flex">
-                    <Button variant="ghost" size="sm" aria-label={`Send test event to ${h.url}`} onClick={() => toast.success('Test event delivered: 200 OK')}>Send test</Button>
-                    <Button variant="ghost" size="icon-sm" aria-label={`Delete webhook ${h.url}`} onClick={() => { setHooks((l) => l.filter((x) => x.id !== h.id)); toast('Webhook deleted (logged)') }}><Trash2 /></Button>
+                    <Button variant="ghost" size="sm" aria-label={`Send test event to ${h.url}`} onClick={() => toast.info('Test deliveries run from the server once the backend is connected')}>Send test</Button>
+                    <Button variant="ghost" size="icon-sm" aria-label={`Delete webhook ${h.url}`} onClick={() => void deleteHook(h)}><Trash2 /></Button>
                   </div>
                 </TableCell>
               </TableRow>
@@ -311,7 +274,7 @@ Authorization: Bearer mdz_live_...
               ))}
             </div>
           </FieldRow>
-          <DialogFooter><Button variant="ghost" onClick={() => setKeyOpen(false)}>Cancel</Button><Button onClick={createKey}>Create key</Button></DialogFooter>
+          <DialogFooter><Button variant="ghost" onClick={() => setKeyOpen(false)}>Cancel</Button><Button onClick={() => void createKey()}>Create key</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 
@@ -326,7 +289,7 @@ Authorization: Bearer mdz_live_...
               ))}
             </div>
           </FieldRow>
-          <DialogFooter><Button variant="ghost" onClick={() => setHookOpen(false)}>Cancel</Button><Button onClick={createHook}>Add webhook</Button></DialogFooter>
+          <DialogFooter><Button variant="ghost" onClick={() => setHookOpen(false)}>Cancel</Button><Button onClick={() => void createHook()}>Add webhook</Button></DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

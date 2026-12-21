@@ -11,7 +11,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Separator } from '@/components/ui/separator'
-import { fmtNum } from '@/data/mock'
+import { fmtNum } from '@/lib/format'
 import { CodOmsTable } from './CodOms'
 import { BlockSettings } from './BlockSettings'
 import { DRAG_MIME, FlowCanvas } from './FlowCanvas'
@@ -52,9 +52,9 @@ function EditorInner({ journeyId, heightClass, onPublished }: { journeyId: strin
   const liveIds = useMemo(() => new Set(rec.flow.nodes.map((n) => n.id)), [rec.flow])
   const counts = useMemo(() => {
     if (!isLive) return undefined
-    const all = computeCounts(graph, rec.entered, rec.converted, rec.ctr, rec.id)
+    const all = computeCounts(graph)
     return Object.fromEntries(Object.entries(all).filter(([id]) => liveIds.has(id)))
-  }, [isLive, graph, rec.entered, rec.converted, rec.ctr, rec.id, liveIds])
+  }, [isLive, graph, liveIds])
 
   /* ----- graph operations ----- */
   const run = (res: { graph: FlowGraph; id: string } | { error: string }) => {

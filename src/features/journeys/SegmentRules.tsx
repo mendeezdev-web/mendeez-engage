@@ -1,11 +1,13 @@
 "use client"
 
+import Link from 'next/link'
 import { Plus, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { events, fmtNum, segments } from '@/data/mock'
+import { customers, events, segments } from '@/data/collections'
+import { fmtNum } from '@/lib/format'
 import { hashStr } from '@/lib/hash'
 import { Field, FieldSelect } from './ui-bits'
 import type { JourneySettings, RuleGroup, RuleRow } from './types'
@@ -16,7 +18,8 @@ const WINDOWS = [
   { value: 'ever', label: 'ever' }, { value: '7d', label: 'in the last 7 days' }, { value: '30d', label: 'in the last 30 days' },
   { value: '60d', label: 'in the last 60 days' }, { value: '90d', label: 'in the last 90 days' },
 ]
-const TOTAL_REACHABLE = 48230
+/** Audience base: the customers on file. Zero until customers are imported. */
+const TOTAL_REACHABLE = () => customers.length
 
 let uid = 0
 const rid = () => `r${++uid}-${hashStr(String(uid)) % 1000}`
@@ -30,15 +33,11 @@ export function describeRow(r: RuleRow): string {
   return `Have Attribute: ${r.subject} ${r.op} ${r.value || '…'}`
 }
 
-export function estimateAudience(s: JourneySettings): number {
-  if (s.segmentMode === 'everyone') return TOTAL_REACHABLE
+/** Audience size when it can be known exactly: everyone, or a saved segment. Custom rules have no size until the server evaluates them (null). */
+export function estimateAudience(s: JourneySettings): number | null {
+  if (s.segmentMode === 'everyone') return TOTAL_REACHABLE()
   if (s.segmentMode === 'saved') return segments.find((x) => x.id === s.segmentId)?.size ?? 0
-  const groupP = s.ruleGroups.map((g) => g.rows.reduce((p, r) => {
-    const f = (r.kind === 'did' ? 0.35 : r.kind === 'didnt' ? 0.7 : 0.5) * (0.8 + (hashStr(r.subject + r.value) % 40) / 100)
-    return g.join === 'AND' ? p * f : 1 - (1 - p) * (1 - f)
-  }, g.join === 'AND' ? 1 : 0))
-  const union = 1 - groupP.reduce((p, x) => p * (1 - x), 1)
-  return s.ruleGroups.length ? Math.round(TOTAL_REACHABLE * union) : 0
+  return null
 }
 
 export function SegmentRules({ settings, onChange, error }: { settings: JourneySettings; onChange: (p: Partial<JourneySettings>) => void; error?: string }) {
@@ -73,8 +72,9 @@ export function SegmentRules({ settings, onChange, error }: { settings: JourneyS
       {settings.segmentMode === 'saved' && (
         <div className="space-y-3">
           <Field label="Segment" error={error}>
-            <FieldSelect value={settings.segmentId} onChange={(v) => onChange({ segmentId: v })} placeholder="Pick a segment" options={segments.map((s) => ({ value: s.id, label: `${s.name} (${fmtNum(s.size)})` }))} />
+            <FieldSelect value={settings.segmentId} onChange={(v) => onChange({ segmentId: v })} placeholder={segments.length ? 'Pick a segment' : 'No segments yet'} options={segments.map((s) => ({ value: s.id, label: `${s.name} (${fmtNum(s.size)})` }))} />
           </Field>
+          {segments.length === 0 && <p className="text-sm text-muted-foreground">There are no segments yet. <Link href="/audience/segments/new" className="text-primary underline-offset-4 hover:underline">Create a segment</Link>, or choose Everyone.</p>}
           {seg && (
             <div className="space-y-2 border-t pt-3">
               <p className="text-sm">{seg.description}</p>
@@ -134,7 +134,8 @@ export function SegmentRules({ settings, onChange, error }: { settings: JourneyS
 
       <div className="border-t pt-4" aria-live="polite">
         <p className="text-xs text-muted-foreground">Estimated audience</p>
-        <p className="text-lg font-semibold tabular-nums">{fmtNum(size)} customers</p>
+        <p className="text-lg font-semibold tabular-nums">{size === null ? '–' : `${fmtNum(size)} customers`}</p>
+        {size === null && <p className="text-xs text-muted-foreground">The size of a custom rule set is worked out when the journey runs.</p>}
       </div>
     </div>
   )

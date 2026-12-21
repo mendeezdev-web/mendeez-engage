@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo, useState } from 'react'
+import Link from 'next/link'
 import { X } from 'lucide-react'
 import { AnimatedAreaChart, AnimatedBarChart } from '@/components/app/charts'
 import { DataBar } from '@/components/app/data-bar'
@@ -13,12 +14,11 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { events, fmtNum } from '@/data/mock'
-import { eventSeries, hashStr, propertyValues, segmentFactors } from './data'
-import { ChartCard, DateRangeFilter, defaultRange, ExportButton, pct, ReportBoundary, ReportSkeleton, SampleDataNote, toRows, useReportReady, type Range } from './shared'
+import { events } from '@/data/collections'
+import { fmtNum } from '@/lib/format'
+import { eventSeries, filterEvents, hasValues, propertyBreakdown, propertyValuesSeen, segmentOptions } from './data'
+import { ChartCard, DateRangeFilter, defaultRange, ExportButton, pct, ReportBoundary, ReportSkeleton, toRows, useReportReady, type Range } from './shared'
 import { SimpleSelect } from '@/components/app/simple-select'
-
-const USERS_PER_EVENT = 0.31
 
 export default function EventAnalyticsPage() {
   return (
@@ -40,23 +40,24 @@ function EventAnalytics() {
   const [chartType, setChartType] = useState<'area' | 'bar'>('area')
 
   const ev = events.find((e) => e.name === eventName) ?? events[0]
-  const seg = segmentFactors.find((s) => s.id === segment) ?? segmentFactors[0]
-  const values = propKey !== 'none' ? propertyValues[propKey] ?? [] : []
-  const valShare = propKey !== 'none' && propVal !== 'any' ? (values.find(([v]) => v === propVal)?.[1] ?? 100) / 100 : 1
-  const factor = seg.factor * valShare * (measure === 'unique' ? USERS_PER_EVENT : 1)
-  const seed = hashStr(ev.name) % 7
+  const seg = segmentOptions.find((s) => s.id === segment) ?? segmentOptions[0]
+  const values = propKey !== 'none' ? propertyValuesSeen(ev.name, propKey) : []
 
-  const series = useMemo(() => eventSeries(ev.count30d, range.days, factor, seed, range.endAgo), [ev.count30d, range.days, range.endAgo, factor, seed])
-  const prevSeries = useMemo(() => eventSeries(ev.count30d, range.days, factor * 0.92, seed + 1, range.endAgo), [ev.count30d, range.days, range.endAgo, factor, seed])
+  const matching = useMemo(
+    () => filterEvents({ name: ev.name, segmentId: segment, propKey: propKey !== 'none' ? propKey : undefined, propVal: propVal !== 'any' ? propVal : undefined }),
+    [ev.name, segment, propKey, propVal],
+  )
+  const series = useMemo(() => eventSeries(matching, range.days, measure, range.endAgo), [matching, range.days, range.endAgo, measure])
+  const prevSeries = useMemo(() => eventSeries(matching, range.days, measure, range.endAgo + range.days), [matching, range.days, range.endAgo, measure])
 
   const total = series.reduce((s, p) => s + p.count, 0)
   const prevTotal = prevSeries.reduce((s, p) => s + p.count, 0)
-  const delta = prevTotal > 0 ? ((total - prevTotal) / prevTotal) * 100 : 0
-  const avg = total / range.days
-  const peak = series.reduce((m, p) => (p.count > m.count ? p : m), series[0])
+  const delta = prevTotal > 0 ? ((total - prevTotal) / prevTotal) * 100 : NaN
+  const avg = range.days > 0 ? total / range.days : 0
+  const peak = series.reduce((m, p) => (p.count > m.count ? p : m), series[0] ?? { label: '', count: 0 })
+  const hasSeries = hasValues(series)
 
-  const bdValues = breakdown !== 'none' ? propertyValues[breakdown] ?? [] : []
-  const bdRows = bdValues.map(([v, share]) => ({ value: v, count: Math.round((total * share) / 100), share }))
+  const bdRows = breakdown !== 'none' ? propertyBreakdown(matching, breakdown) : []
 
   const onPropKey = (k: string) => {
     setPropKey(k)
@@ -70,7 +71,11 @@ function EventAnalytics() {
     setBreakdown('none')
   }
 
-  const allEvents = events.map((e) => ({ ...e, scaled: Math.round(e.count30d * (range.days / 30) * seg.factor * (measure === 'unique' ? USERS_PER_EVENT : 1)) }))
+  const allEvents = events.map((e) => {
+    const rows = filterEvents({ name: e.name, segmentId: segment })
+    const scaled = eventSeries(rows, range.days, measure, range.endAgo).reduce((s, p) => s + p.count, 0)
+    return { ...e, scaled }
+  })
 
   return (
     <div className="space-y-6">
@@ -79,7 +84,7 @@ function EventAnalytics() {
         description={`Counts and trends for any tracked event · ${range.label}`}
         actions={<ExportButton filename={`event-${ev.name.toLowerCase().replace(/\s+/g, '-')}.csv`} rows={() => [['Date', measure === 'total' ? 'Event count' : 'Unique users'], ...series.map((p) => [p.label, p.count])]} />}
       />
-      <FilterBar actions={<SampleDataNote />}>
+      <FilterBar>
         <DateRangeFilter value={range} onChange={setRange} />
       </FilterBar>
 
@@ -89,7 +94,7 @@ function EventAnalytics() {
             <SimpleSelect aria-label="Event" className="w-full" value={eventName} onChange={(v) => { setEventName(v); setPropKey('none'); setPropVal('any'); setBreakdown('none') }} options={events.map((e) => ({ value: e.name, label: e.name }))} />
           </Field>
           <Field label="Segment">
-            <SimpleSelect aria-label="Segment" className="w-full" value={segment} onChange={setSegment} options={segmentFactors.map((s) => ({ value: s.id, label: s.name }))} />
+            <SimpleSelect aria-label="Segment" className="w-full" value={segment} onChange={setSegment} options={segmentOptions.map((s) => ({ value: s.id, label: s.name }))} />
           </Field>
           <Field label="Property filter">
             <SimpleSelect aria-label="Property filter" className="w-full" value={propKey} onChange={onPropKey} options={[{ value: 'none', label: 'No property filter' }, ...ev.props.map((p) => ({ value: p, label: p }))]} />
@@ -98,11 +103,11 @@ function EventAnalytics() {
             {propKey === 'none' ? (
               <SimpleSelect aria-label="Property value" className="w-full" value="any" onChange={() => {}} options={[{ value: 'any', label: 'Any value' }]} />
             ) : (
-              <SimpleSelect aria-label="Property value" className="w-full" value={propVal} onChange={setPropVal} options={[{ value: 'any', label: 'Any value' }, ...values.map(([v]) => ({ value: v, label: v }))]} />
+              <SimpleSelect aria-label="Property value" className="w-full" value={propVal} onChange={setPropVal} options={[{ value: 'any', label: 'Any value' }, ...values.map((v) => ({ value: v, label: v }))]} />
             )}
           </Field>
           <Field label="Break down by">
-            <SimpleSelect aria-label="Break down by" className="w-full" value={breakdown} onChange={setBreakdown} options={[{ value: 'none', label: 'No breakdown' }, ...ev.props.filter((p) => propertyValues[p]).map((p) => ({ value: p, label: p }))]} />
+            <SimpleSelect aria-label="Break down by" className="w-full" value={breakdown} onChange={setBreakdown} options={[{ value: 'none', label: 'No breakdown' }, ...ev.props.map((p) => ({ value: p, label: p }))]} />
           </Field>
         </div>
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
@@ -126,10 +131,9 @@ function EventAnalytics() {
         <StatCard
           label={measure === 'total' ? 'Total events' : 'Unique users'}
           value={fmtNum(total)}
-          delta={pct(Math.abs(delta))}
-          trend={delta === 0 ? 'flat' : delta > 0 ? 'up' : 'down'}
+          {...(Number.isFinite(delta) ? { delta: pct(Math.abs(delta)), trend: delta === 0 ? ('flat' as const) : delta > 0 ? ('up' as const) : ('down' as const) } : {})}
           hint="vs previous period"
-          sparkline={series.map((p) => p.count)}
+          sparkline={hasSeries ? series.map((p) => p.count) : undefined}
         />
         <StatCard label="Average per day" value={fmtNum(Math.round(avg))} hint={ev.name} />
         <StatCard label="Peak" value={fmtNum(peak.count)} hint={peak.label} />
@@ -146,7 +150,9 @@ function EventAnalytics() {
           </ToggleGroup>
         }
       >
-        {chartType === 'area' ? (
+        {!hasSeries ? (
+          <EmptyState title="No events received yet" description={`${ev.name} events appear here once your website, Shopify or messaging provider starts sending them.`} action={<Button variant="outline" nativeButton={false} render={<Link href="/settings/store" />}>Connect Shopify</Button>} />
+        ) : chartType === 'area' ? (
           <AnimatedAreaChart key={`area-${ev.name}`} ariaLabel={`${ev.name} ${measure === 'total' ? 'event count' : 'unique users'} over time`} data={toRows(series)} xKey="label" height={300} series={[{ key: 'count', label: ev.name, color: 'var(--chart-1)' }]} />
         ) : (
           <AnimatedBarChart key={`bar-${ev.name}`} ariaLabel={`${ev.name} ${measure === 'total' ? 'event count' : 'unique users'} over time, as bars`} data={toRows(series)} xKey="label" height={300} series={[{ key: 'count', label: ev.name, color: 'var(--chart-1)' }]} />
@@ -161,15 +167,8 @@ function EventAnalytics() {
         >
           {bdRows.length === 0 ? (
             <EmptyState
-              title="No breakdown selected"
-              description="Break the event down by a property to see how it splits."
-              action={
-                <div className="flex flex-wrap justify-center gap-2">
-                  {ev.props.filter((p) => propertyValues[p]).slice(0, 3).map((p) => (
-                    <Button key={p} variant="outline" onClick={() => setBreakdown(p)}>Break down by {p}</Button>
-                  ))}
-                </div>
-              }
+              title={breakdown === 'none' ? 'No breakdown selected' : 'No events received yet'}
+              description={breakdown === 'none' ? 'Choose a property in Break down by to see how the event splits.' : `There are no ${ev.name} events with a ${breakdown} value in this range.`}
             />
           ) : (
             <Table>
@@ -184,7 +183,7 @@ function EventAnalytics() {
                 {bdRows.map((r) => (
                   <TableRow key={r.value}>
                     <TableCell>{r.value}</TableCell>
-                    <TableCell><div className="flex items-center gap-2"><DataBar className="flex-1" value={r.share} label={`${r.value} share of ${breakdown}`} /><span className="w-10 text-right text-xs tabular-nums">{r.share}%</span></div></TableCell>
+                    <TableCell><div className="flex items-center gap-2"><DataBar className="flex-1" value={r.share} label={`${r.value} share of ${breakdown}`} /><span className="w-10 text-right text-xs tabular-nums">{pct(r.share)}</span></div></TableCell>
                     <TableCell className="text-right tabular-nums">{fmtNum(r.count)}</TableCell>
                   </TableRow>
                 ))}

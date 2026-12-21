@@ -20,11 +20,12 @@ import { TODAY } from '@/lib/dates'
 import { fmtDay } from './data'
 
 export function compact(n: number) {
+  if (!Number.isFinite(n)) return '\u2013'
   if (Math.abs(n) >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
   if (Math.abs(n) >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, '')}K`
-  return String(Math.round(n))
+  return Number.isFinite(n) ? String(Math.round(n)) : '\u2013'
 }
-export const pct = (n: number, d = 1) => `${n.toFixed(d)}%`
+export const pct = (n: number, d = 1) => (Number.isFinite(n) ? `${n.toFixed(d)}%` : '\u2013')
 /** Compact rupee amount for chart ticks and tooltips, e.g. "Rs 4.8M". Tables carry the exact figure. */
 export const rsCompact = (n: number) => `Rs ${compact(n)}`
 
@@ -113,18 +114,13 @@ export function ChartCard({ title, description, actions, children, className, fl
   )
 }
 
-/** Shown on every report until live data is connected. */
-export function SampleDataNote() {
-  return <p className="text-xs text-muted-foreground">Sample data. Figures are generated from mock data until live data is connected.</p>
-}
-
 /** Standalone chart sub-heading used when one card holds two charts that share a time axis. */
 export function ChartLabel({ children }: { children: ReactNode }) {
   return <h3 className="mb-1 text-xs font-medium text-muted-foreground">{children}</h3>
 }
 
 /** Empty state for a chart or table with no rows in the selected range. */
-export function NoData({ title = 'No data in this range', description = 'Choose a longer date range to see results.', action }: { title?: string; description?: string; action?: ReactNode }) {
+export function NoData({ title = 'No data yet', description = 'Results appear here once campaigns have been sent or events received in this date range.', action }: { title?: string; description?: string; action?: ReactNode }) {
   return <EmptyState title={title} description={description} action={action} />
 }
 

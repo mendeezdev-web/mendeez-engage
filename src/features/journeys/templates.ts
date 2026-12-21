@@ -43,11 +43,11 @@ function codFlow(): FlowGraph {
   const nodes: FlowNode[] = [
     trig('Complete Order', 'Order placed on Shopify'),
     cond('c_pay', 'Payment method is COD?', 'Payment method', 'is', 'COD'),
-    send('p_send', 'Order confirmed (prepaid)', 'whatsapp', 'Hi {{name}}, your order {{order_no}} is confirmed. Total Rs {{total}}.', { templateName: 'order_confirmed (approved)' }),
+    send('p_send', 'Order confirmed (prepaid)', 'whatsapp', 'Hi {{name}}, your order {{order_no}} is confirmed. Total Rs {{total}}.', { templateName: 'order_confirmed' }),
     exit('p_exit', 'Exit: prepaid', 'Prepaid orders skip confirmation'),
     cond('c_risk', 'High COD risk customer?', 'In segment', 'is', 'High COD risk'),
     hook('r_hook', 'OMS: flag High COD risk', `${OMS}/flags`, '{"flag":"High COD risk","note":"Flagged by Mendeez Engage"}'),
-    send('r_offer', 'Offer: switch to prepaid (optional)', 'whatsapp', 'Hi {{name}}, pay online for order {{order_no}} and get Rs 100 off. Pay here: {{payment_link}}', { templateName: 'prepaid_switch_offer (approved)' }),
+    send('r_offer', 'Offer: switch to prepaid (optional)', 'whatsapp', 'Hi {{name}}, pay online for order {{order_no}} and get a discount. Pay here: {{payment_link}}', { templateName: 'prepaid_switch_offer' }),
     send('s1', 'WhatsApp: confirm your COD order', 'whatsapp', 'Hi {{name}}, please confirm your order {{order_no}}: {{items}}. Total Rs {{total}}. Delivery to {{address}}.', {
       templateId: 'tp1', templateName: 'COD Order Confirmation', buttons: ['Confirm', 'Cancel', 'Change address'], sendWithin: '2 minutes',
     }),
@@ -66,7 +66,7 @@ function codFlow(): FlowGraph {
     send('s_addr', 'Confirm new address', 'whatsapp', 'Thanks {{name}}, we have updated your delivery address to: {{new_address}}.'),
     exit('x_addr', 'Exit: address change', 'Team reviews the new address'),
     cond('c_deliv', 'WhatsApp delivered?', 'WhatsApp delivery status', 'is', 'Delivered'),
-    send('s_rem', 'WhatsApp reminder (4 hours)', 'whatsapp', 'Hi {{name}}, a reminder to confirm your order {{order_no}} (Rs {{total}}).', { templateName: 'cod_reminder (approved)', buttons: ['Confirm', 'Cancel', 'Change address'] }),
+    send('s_rem', 'WhatsApp reminder (4 hours)', 'whatsapp', 'Hi {{name}}, a reminder to confirm your order {{order_no}} (Rs {{total}}).', { templateName: 'cod_reminder', buttons: ['Confirm', 'Cancel', 'Change address'] }),
     send('s_sms', 'SMS fallback with confirmation link', 'sms', 'MENDEEZ: Please confirm your order {{order_no}} (Rs {{total}}): {{confirm_link}}'),
     waitEv('w2', 'Message Replied', 20, 'hours', 'Wait for reply (until 24 hours)'),
     hook('h_unc', 'OMS: tag Unconfirmed', `${OMS}/tags`, '{"tag":"Unconfirmed","note":"No clear answer by {{timestamp}}. Please call."}'),
@@ -98,16 +98,16 @@ function codFlow(): FlowGraph {
 /* ---------- win-back ---------- */
 
 const WINBACK_OFFERS: Record<number, [string, string]> = {
-  60: ['10% off your next order', 'BACK10'],
-  90: ['15% off your next order', 'BACK15'],
-  120: ['20% off your next order', 'BACK20'],
-  150: ['Free delivery plus 20% off', 'FREESHIP20'],
-  180: ['A special 25% welcome-back offer', 'MISSYOU25'],
+  60: ['A welcome-back offer for your next order', '{{discount_code}}'],
+  90: ['A welcome-back offer for your next order', '{{discount_code}}'],
+  120: ['A welcome-back offer for your next order', '{{discount_code}}'],
+  150: ['A welcome-back offer for your next order', '{{discount_code}}'],
+  180: ['A welcome-back offer for your next order', '{{discount_code}}'],
 }
 
 function winbackSend(days: number): FlowNode {
   const [offer, code] = WINBACK_OFFERS[days]
-  return send(`s${days}`, `Win-back ${days} days`, 'whatsapp', `We miss you, {{name}}! It has been ${days}+ days. ${offer} with code ${code}.`, { templateName: `winback_${days} (approved)`, coupon: { code, offer } })
+  return send(`s${days}`, `Win-back ${days} days`, 'whatsapp', `We miss you, {{name}}! It has been ${days}+ days. ${offer} with code ${code}.`, { templateName: `winback_${days}`, coupon: { code, offer } })
 }
 
 function winbackSeries(): FlowGraph {
@@ -133,11 +133,11 @@ export function cartFlow(): FlowGraph {
     [
       trig('Added to Cart', 'Added to cart'),
       waitEv('w1', 'Complete Order', 1, 'hours', 'Wait 1 hour for order'),
-      send('s1', 'WhatsApp: you left something behind', 'whatsapp', 'Hi {{name}}, you left {{product}} in your cart. Complete your order: {{cart_link}}', { templateName: 'abandoned_cart_1h (approved)' }),
+      send('s1', 'WhatsApp: you left something behind', 'whatsapp', 'Hi {{name}}, you left {{product}} in your cart. Complete your order: {{cart_link}}', { templateName: 'abandoned_cart_1h' }),
       waitEv('w2', 'Complete Order', 23, 'hours', 'Wait until 24 hours'),
       send('s2', 'Email: your cart is waiting', 'email', 'Your {{product}} is still in your cart. Items sell out fast.', { subject: 'Still thinking it over?' }),
       waitEv('w3', 'Complete Order', 24, 'hours', 'Wait until 48 hours'),
-      send('s3', 'Discount code: 10% off', 'whatsapp', 'Last chance, {{name}}! Use {{discount_code}} for 10% off your cart. Valid 48 hours.', { templateName: 'cart_discount (approved)', coupon: { code: 'unique per customer', offer: '10% off', expiryHours: 48 } }),
+      send('s3', 'Discount code', 'whatsapp', 'Last chance, {{name}}! Use {{discount_code}} off your cart. Valid 48 hours.', { templateName: 'cart_discount', coupon: { code: 'unique per customer', offer: 'Set your offer', expiryHours: 48 } }),
       exit('x', 'Exit', 'Ordered or sequence finished'),
     ],
     [
@@ -176,7 +176,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
     trigger: 'Order approved in the OMS', messages: 'WhatsApp with order summary', type: 'event', channels: ['whatsapp'],
     settings: { event: 'Order Approved (OMS)', goalEvent: 'Order Dispatched (OMS)', exitEvents: [], exitOnGoal: false, quietHoursOn: false },
     build: () => g(
-      [trig('Order Approved (OMS)', 'Order approved in OMS'), send('s1', 'WhatsApp: order summary', 'whatsapp', 'Hi {{name}}, your order {{order_no}} is confirmed. {{items}} · Rs {{total}}. Delivery to {{address}}.', { templateName: 'order_confirmed (approved)' }), exit()],
+      [trig('Order Approved (OMS)', 'Order approved in OMS'), send('s1', 'WhatsApp: order summary', 'whatsapp', 'Hi {{name}}, your order {{order_no}} is confirmed. {{items}} · Rs {{total}}. Delivery to {{address}}.', { templateName: 'order_confirmed' }), exit()],
       seq('t', 's1', 'x'),
     ),
   },
@@ -186,7 +186,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
     trigger: 'Order dispatched in the OMS', messages: 'WhatsApp with courier name and tracking link', type: 'event', channels: ['whatsapp'],
     settings: { event: 'Order Dispatched (OMS)', goalEvent: 'Order Delivered', goalWindowAmount: 7, exitEvents: [], exitOnGoal: false, quietHoursOn: false },
     build: () => g(
-      [trig('Order Dispatched (OMS)', 'Order dispatched in OMS'), send('s1', 'WhatsApp: shipped with tracking', 'whatsapp', 'Your order {{order_no}} is on its way with {{courier}}. Track it: {{tracking_link}}', { templateName: 'order_shipped (approved)' }), exit()],
+      [trig('Order Dispatched (OMS)', 'Order dispatched in OMS'), send('s1', 'WhatsApp: shipped with tracking', 'whatsapp', 'Your order {{order_no}} is on its way with {{courier}}. Track it: {{tracking_link}}', { templateName: 'order_shipped' }), exit()],
       seq('t', 's1', 'x'),
     ),
   },
@@ -199,11 +199,11 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
       [
         trig('Courier Status Updated', 'Courier status update'),
         cond('c1', 'Status is Out for delivery?', 'Courier status', 'is', 'Out for delivery'),
-        send('s1', 'WhatsApp: out for delivery', 'whatsapp', 'Good news {{name}}! Order {{order_no}} is out for delivery today. Rider: {{rider_phone}}.', { templateName: 'out_for_delivery (approved)' }),
+        send('s1', 'WhatsApp: out for delivery', 'whatsapp', 'Good news {{name}}! Order {{order_no}} is out for delivery today. Rider: {{rider_phone}}.', { templateName: 'out_for_delivery' }),
         cond('c2', 'Status is Delivered?', 'Courier status', 'is', 'Delivered'),
-        send('s2', 'WhatsApp: delivered, thank you', 'whatsapp', 'Your order {{order_no}} has been delivered. Thank you for shopping with us!', { templateName: 'order_delivered (approved)' }),
+        send('s2', 'WhatsApp: delivered, thank you', 'whatsapp', 'Your order {{order_no}} has been delivered. Thank you for shopping with us!', { templateName: 'order_delivered' }),
         wait('w1', 3, 'days', 'Wait 3 days'),
-        send('s3', 'WhatsApp: ask for a review', 'whatsapp', 'How are you liking your purchase, {{name}}? Leave a quick review: {{review_link}}', { templateName: 'review_request (approved)' }),
+        send('s3', 'WhatsApp: ask for a review', 'whatsapp', 'How are you liking your purchase, {{name}}? Leave a quick review: {{review_link}}', { templateName: 'review_request' }),
         exit(),
       ],
       [E('t', 'c1'), edge('c1', 'yes', 's1'), E('s1', 'x'), edge('c1', 'no', 'c2'), edge('c2', 'yes', 's2'), E('s2', 'w1'), E('w1', 's3'), E('s3', 'x'), edge('c2', 'no', 'x')],
@@ -217,7 +217,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
     build: () => g(
       [
         trig('Delivery Attempt Failed', 'Delivery attempt failed'),
-        send('s1', 'WhatsApp: confirm address and availability', 'whatsapp', 'Hi {{name}}, our courier could not deliver order {{order_no}}. Please confirm your address and when you will be available.', { templateName: 'delivery_failed (approved)', buttons: ['Address is correct', 'Change address', 'Reschedule'] }),
+        send('s1', 'WhatsApp: confirm address and availability', 'whatsapp', 'Hi {{name}}, our courier could not deliver order {{order_no}}. Please confirm your address and when you will be available.', { templateName: 'delivery_failed', buttons: ['Address is correct', 'Change address', 'Reschedule'] }),
         waitEv('w1', 'Message Replied', 12, 'hours'),
         hook('h1', 'OMS: request re-attempt', `${OMS}/reattempt`, '{"address":"{{address}}","slot":"{{slot}}"}'),
         send('s2', 'SMS reminder', 'sms', 'MENDEEZ: We could not deliver {{order_no}}. Reply with your address and time or call 0300-0000000.'),
@@ -242,7 +242,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
       [
         trig('Checkout Started', 'Started checkout'),
         waitEv('w1', 'Complete Order', 30, 'minutes', 'Wait 30 minutes for order'),
-        send('s1', 'WhatsApp: finish your order', 'whatsapp', 'Hi {{name}}, your checkout is almost done. Finish your order: {{checkout_link}}', { templateName: 'abandoned_checkout (approved)' }),
+        send('s1', 'WhatsApp: finish your order', 'whatsapp', 'Hi {{name}}, your checkout is almost done. Finish your order: {{checkout_link}}', { templateName: 'abandoned_checkout' }),
         waitEv('w2', 'Complete Order', 23.5, 'hours', 'Wait until 24 hours'),
         send('s2', 'SMS: still interested?', 'sms', 'MENDEEZ: Your items are still reserved. Complete checkout: {{checkout_link}} Reply STOP to unsubscribe'),
         exit(),
@@ -275,10 +275,10 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
     build: () => g(
       [
         trig('Signed Up', 'New subscriber'),
-        send('s1', 'Welcome message', 'whatsapp', 'Welcome to Mendeez, {{name}}! Browse the winter collection: {{shop_link}}', { templateName: 'welcome (approved)' }),
+        send('s1', 'Welcome message', 'whatsapp', 'Welcome to Mendeez, {{name}}! Browse the winter collection: {{shop_link}}', { templateName: 'welcome' }),
         wait('w1', 2, 'days'),
         cond('c1', 'Has ordered yet?', 'Has ordered', 'is', 'Yes'),
-        send('s2', 'First-order offer', 'email', 'Here is 10% off your first order with code {{discount_code}}.', { subject: 'Your 10% welcome offer', coupon: { code: 'unique per customer', offer: '10% off first order', expiryHours: 120 } }),
+        send('s2', 'First-order offer', 'email', 'Here is a discount on your first order with code {{discount_code}}.', { subject: 'Your welcome offer', coupon: { code: 'unique per customer', offer: 'Set your offer', expiryHours: 120 } }),
         exit(),
       ],
       [E('t', 's1'), E('s1', 'w1'), E('w1', 'c1'), edge('c1', 'yes', 'x'), edge('c1', 'no', 's2'), E('s2', 'x')],
@@ -292,7 +292,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
     build: () => g(
       [
         trig('Order Delivered', 'First order delivered'),
-        send('s1', 'WhatsApp: care tips', 'whatsapp', 'Thanks for your order {{name}}! Care tips for your {{product}}: wash cold, dry in shade.', { templateName: 'care_tips (approved)' }),
+        send('s1', 'WhatsApp: care tips', 'whatsapp', 'Thanks for your order {{name}}! Care tips for your {{product}}: wash cold, dry in shade.', { templateName: 'care_tips' }),
         wait('w1', 14, 'days'),
         send('s2', 'Email: related products', 'email', 'Picked for you: items that pair with {{product}}.', { subject: 'Goes well with your {{product}}' }),
         exit(),
@@ -315,7 +315,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
     build: () => g(
       [
         N('t', 'trigger', { label: '7 days before birthday', kind: 'date', dateField: 'Birthday', offsetDays: 7 }),
-        send('s1', 'WhatsApp: birthday code', 'whatsapp', 'Happy early birthday {{name}}! Enjoy 20% off with {{discount_code}} until your big day.', { templateName: 'birthday_offer (approved)', coupon: { code: 'unique per customer', offer: '20% off', expiryHours: 240 } }),
+        send('s1', 'WhatsApp: birthday code', 'whatsapp', 'Happy early birthday {{name}}! Enjoy a birthday discount with {{discount_code}} until your big day.', { templateName: 'birthday_offer', coupon: { code: 'unique per customer', offer: 'Set your offer', expiryHours: 240 } }),
         wait('w1', 5, 'days'),
         cond('c1', 'Has ordered yet?', 'Has ordered', 'is', 'Yes'),
         send('s2', 'SMS: code expires soon', 'sms', 'MENDEEZ: Your birthday code {{discount_code}} expires in 2 days. Shop: {{shop_link}}'),
@@ -332,7 +332,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
     build: () => g(
       [
         trig('Back in Stock', 'Product back in stock'),
-        send('s1', 'WhatsApp: it is back', 'whatsapp', 'Good news {{name}}, {{product}} is back in stock! Get it before it sells out: {{product_link}}', { templateName: 'back_in_stock (approved)' }),
+        send('s1', 'WhatsApp: it is back', 'whatsapp', 'Good news {{name}}, {{product}} is back in stock! Get it before it sells out: {{product_link}}', { templateName: 'back_in_stock' }),
         waitEv('w1', 'Complete Order', 48, 'hours'),
         send('s2', 'SMS: last units', 'sms', 'MENDEEZ: {{product}} is selling fast: {{product_link}}'),
         exit(),
@@ -349,7 +349,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
       [
         trig('Product Price Dropped', 'Price dropped'),
         cond('c1', 'Has WhatsApp consent?', 'Channel consent: WhatsApp', 'is', 'Yes'),
-        send('s1', 'WhatsApp: price drop', 'whatsapp', '{{product}} just dropped from Rs {{old_price}} to Rs {{price}}! {{product_link}}', { templateName: 'price_drop (approved)' }),
+        send('s1', 'WhatsApp: price drop', 'whatsapp', '{{product}} just dropped from Rs {{old_price}} to Rs {{price}}! {{product_link}}', { templateName: 'price_drop' }),
         send('s2', 'Push: price drop', 'push', '{{product}} is now Rs {{price}}. Tap to shop.'),
         exit(),
       ],
@@ -364,13 +364,13 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
     build: () => g(
       [
         trig('Return Received', 'Return received'),
-        send('s1', 'WhatsApp: exchange or store credit', 'whatsapp', 'We received your return for order {{order_no}}. Would you like an exchange or store credit?', { templateName: 'return_received (approved)', buttons: ['Exchange', 'Store credit'] }),
+        send('s1', 'WhatsApp: exchange or store credit', 'whatsapp', 'We received your return for order {{order_no}}. Would you like an exchange or store credit?', { templateName: 'return_received', buttons: ['Exchange', 'Store credit'] }),
         waitEv('w1', 'Message Replied', 48, 'hours'),
         cond('c1', 'Chose Exchange?', 'Customer answer', 'is', 'Exchange'),
         cond('c2', 'Chose Store credit?', 'Customer answer', 'is', 'Store credit'),
         hook('h1', 'OMS: create exchange order', `${OMS}/exchange`, '{"type":"exchange"}'),
         hook('h2', 'OMS: issue store credit', `${OMS}/store-credit`, '{"type":"store-credit"}'),
-        send('s2', 'Reminder', 'whatsapp', 'Hi {{name}}, just checking: exchange or store credit for your return?', { templateName: 'return_reminder (approved)' }),
+        send('s2', 'Reminder', 'whatsapp', 'Hi {{name}}, just checking: exchange or store credit for your return?', { templateName: 'return_reminder' }),
         exit(),
       ],
       [E('t', 's1'), E('s1', 'w1'), edge('w1', 'yes', 'c1'), edge('w1', 'no', 's2'), edge('c1', 'yes', 'h1'), edge('c1', 'no', 'c2'), edge('c2', 'yes', 'h2'), edge('c2', 'no', 's2'), E('h1', 'x'), E('h2', 'x'), E('s2', 'x')],

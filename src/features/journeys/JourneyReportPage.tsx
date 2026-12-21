@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
 import { ReactFlowProvider } from '@xyflow/react'
-import { addDays, format, isWithinInterval, startOfDay, endOfDay } from 'date-fns'
+import { format } from 'date-fns'
 import type { DateRange } from 'react-day-picker'
 import { Download, Pause, Pencil, Play, Workflow } from 'lucide-react'
 import { toast } from 'sonner'
@@ -20,42 +20,24 @@ import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { fmtNum, fmtRs, segments } from '@/data/mock'
+import { segments } from '@/data/collections'
+import { fmtNum, fmtPct, fmtRs } from '@/lib/format'
 import { CodOmsTable } from './CodOms'
 import { FlowCanvas } from './FlowCanvas'
-import { computeCounts, depths, nodeTitle, pct, seeded } from './graph'
+import { computeCounts, depths, nodeTitle, pct } from './graph'
 import { downloadCsv } from '@/lib/csv'
-import { entryLine, entryTypeLabel, reentryLine, fmtDate, fmtTime, TODAY } from './format'
+import { entryLine, entryTypeLabel, reentryLine, fmtDate, fmtTime } from './format'
 import { toggleJourneyPause, useJourneyRecord } from './store'
 import { blockMeta, ENTRY_LABEL, TIMEZONES } from './types'
-import type { JourneyRecord, NodeCounts } from './types'
+import type { NodeCounts } from './types'
 import { DateRangeFilter } from './ui-bits'
-import { hashStr } from '@/lib/hash'
 import { channelMeta } from '@/components/app/channel'
 import type { Channel } from '@/data/types'
 
-interface Day { date: Date; day: string; entered: number; exited: number; converted: number; rate: number }
+type Day = { day: string; entered: number; exited: number; converted: number; rate: number }
 
-function buildSeries(rec: JourneyRecord): Day[] {
-  const r = seeded(hashStr(`series:${rec.id}`))
-  const days = Array.from({ length: 30 }, (_, i) => addDays(TODAY, i - 29))
-  const live = days.map((d) => (format(d, 'yyyy-MM-dd') >= rec.start ? 0.6 + r() * 0.8 : 0))
-  const sum = live.reduce((a, b) => a + b, 0) || 1
-  const entered = live.map((w) => Math.round((w / sum) * rec.entered))
-  const exited = entered.map((e, i) => Math.round(((entered[i - 1] ?? e) * 0.45 + e * 0.5) * (0.95 + r() * 0.1)))
-  const convW = entered.map((e, i) => e * (rec.cvr / 100) * (0.8 + r() * 0.4) * (i > 0 ? 1 : 0.8))
-  const cs = convW.reduce((a, b) => a + b, 0) || 1
-  const converted = convW.map((c) => Math.round((c / cs) * rec.converted))
-  return days.map((date, i) => ({
-    date, day: format(date, 'd MMM'), entered: entered[i], exited: exited[i], converted: converted[i],
-    rate: entered[i] ? Math.round((converted[i] / entered[i]) * 1000) / 10 : 0,
-  }))
-}
-
-const scale = (c: NodeCounts, f: number): NodeCounts => ({
-  reached: Math.round(c.reached * f), waiting: Math.round(c.waiting * f), moved: Math.round(c.moved * f), sent: Math.round(c.sent * f),
-  delivered: Math.round(c.delivered * f), clicked: Math.round(c.clicked * f), converted: Math.round(c.converted * f), dropped: Math.round(c.dropped * f),
-})
+/** Daily figures come from journey events. None are recorded yet. */
+const DAILY: Day[] = []
 
 export default function JourneyReportPage() {
   const { id } = useParams<{ id: string }>()
@@ -63,16 +45,11 @@ export default function JourneyReportPage() {
   const [range, setRange] = useState<DateRange>()
   const [selectedNode, setSelectedNode] = useState<string>()
 
-  const series = useMemo(() => (rec ? buildSeries(rec) : []), [rec])
-  const filtered = useMemo(() => {
-    if (!range?.from) return series
-    return series.filter((d) => isWithinInterval(d.date, { start: startOfDay(range.from!), end: endOfDay(range.to ?? range.from!) }))
-  }, [series, range])
-
-  const chartRows = useMemo(() => filtered.map(({ day, entered, exited, converted, rate }) => ({ day, entered, exited, converted, rate })), [filtered])
+  const filtered = DAILY
+  const chartRows = DAILY
 
   const flow = rec?.flow
-  const baseCounts = useMemo(() => (rec && flow ? computeCounts(flow, rec.entered, rec.converted, rec.ctr, rec.id) : {}), [rec, flow])
+  const baseCounts = useMemo(() => (flow ? computeCounts(flow) : {}), [flow])
 
   if (!rec || !flow) {
     return (
@@ -85,11 +62,13 @@ export default function JourneyReportPage() {
     )
   }
 
-  const totals = filtered.reduce((a, d) => ({ entered: a.entered + d.entered, exited: a.exited + d.exited, converted: a.converted + d.converted }), { entered: 0, exited: 0, converted: 0 })
-  const factor = rec.entered ? totals.entered / rec.entered : 0
-  const revenue = rec.converted ? Math.round(rec.revenue * (totals.converted / rec.converted)) : 0
-  const cvr = pct(totals.converted, totals.entered)
-  const counts: Record<string, NodeCounts> = Object.fromEntries(Object.entries(baseCounts).map(([k, v]) => [k, scale(v, factor)]))
+  // Per-day rows are the source when there are any; otherwise the journey's own recorded totals.
+  const totals = filtered.length
+    ? filtered.reduce((a, d) => ({ entered: a.entered + d.entered, exited: a.exited + d.exited, converted: a.converted + d.converted }), { entered: 0, exited: 0, converted: 0 })
+    : { entered: rec.entered, exited: Number.NaN, converted: rec.converted }
+  const revenue = rec.revenue
+  const cvr = fmtPct(totals.converted, totals.entered)
+  const counts: Record<string, NodeCounts> = baseCounts
   const noData = rec.status === 'draft' || rec.entered === 0
 
   const order = [...flow.nodes].sort((a, b) => (depths(flow).get(a.id) ?? 0) - (depths(flow).get(b.id) ?? 0))
@@ -115,7 +94,7 @@ export default function JourneyReportPage() {
   const download = () => {
     const rows: (string | number)[][] = [
       [`Journey report: ${rec.name}`], ['Date range', rangeLabel], [],
-      ['Entered', totals.entered], ['Exited', totals.exited], ['Click-through rate', `${rec.ctr}%`], ['Conversions', totals.converted], ['Conversion rate', `${cvr}%`], ['Revenue (Rs)', revenue], [],
+      ['Entered', totals.entered], ['Exited', fmtNum(totals.exited)], ['Click-through rate', '–'], ['Conversions', totals.converted], ['Conversion rate', cvr], ['Revenue (Rs)', revenue], [],
       ['Day', 'Entered', 'Exited', 'Converted', 'Conversion rate %'],
       ...filtered.map((d) => [d.day, d.entered, d.exited, d.converted, d.rate]), [],
       ['Block', 'Type', 'Reached', 'Sent', 'Clicked', 'Converted', 'Dropped off'],
@@ -169,16 +148,16 @@ export default function JourneyReportPage() {
           <TabsContent value="performance" className="mt-4 space-y-6">
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
               <StatCard label="Entered" value={fmtNum(totals.entered)} hint={rangeLabel} />
-              <StatCard label="Exited" value={fmtNum(totals.exited)} hint={`${pct(totals.exited, totals.entered)}% of entered`} />
-              <StatCard label="Click-through rate" value={`${rec.ctr}%`} />
-              <StatCard label="Conversions" value={fmtNum(totals.converted)} hint={`${cvr}% conversion rate`} />
-              <StatCard label="Revenue" value={fmtRs(revenue)} hint={rec.converted ? `${fmtRs(Math.round(rec.revenue / rec.converted))} per conversion` : 'Not revenue-tracked'} />
+              <StatCard label="Exited" value={fmtNum(totals.exited)} hint={`${fmtPct(totals.exited, totals.entered)} of entered`} />
+              <StatCard label="Click-through rate" value={'–'} />
+              <StatCard label="Conversions" value={fmtNum(totals.converted)} hint={`${cvr} conversion rate`} />
+              <StatCard label="Revenue" value={fmtRs(revenue)} hint={rec.converted ? `${fmtRs(Math.round(rec.revenue / rec.converted))} per conversion` : undefined} />
             </div>
 
             <div className="grid gap-6 lg:grid-cols-2">
               <SectionCard title="Entered, exited and converted per day" description="Hover a day to see the numbers. Click a legend item to hide a series.">
                 {filtered.length === 0
-                  ? <EmptyState title="No days in this range" description="Pick a range that overlaps the last 30 days." />
+                  ? <EmptyState title="No data yet" description="Daily figures appear here once customers move through this journey." />
                   : <AnimatedAreaChart
                       data={chartRows}
                       xKey="day"
@@ -190,7 +169,7 @@ export default function JourneyReportPage() {
               </SectionCard>
               <SectionCard title="Conversion rate over time" description="Converted as a share of entered, per day.">
                 {filtered.length === 0
-                  ? <EmptyState title="No days in this range" description="Pick a range that overlaps the last 30 days." />
+                  ? <EmptyState title="No data yet" description="Daily figures appear here once customers move through this journey." />
                   : <AnimatedLineChart
                       data={chartRows}
                       xKey="day"
@@ -201,7 +180,6 @@ export default function JourneyReportPage() {
                     />}
               </SectionCard>
             </div>
-            <p className="-mt-2 text-xs text-muted-foreground">Sample data: daily figures are spread from this journey&apos;s totals until live reporting is connected.</p>
 
             <div className="grid gap-6 lg:grid-cols-2">
               <SectionCard title="Journey setup summary">
@@ -278,7 +256,8 @@ export default function JourneyReportPage() {
                     const c = counts[n.id]
                     if (!c) return null
                     const meta = blockMeta(n.type)
-                    const drop = pct(c.dropped + c.waiting, c.reached)
+                    const dropN = c.dropped + c.waiting
+                    const drop = c.reached ? pct(dropN, c.reached) : 0
                     return (
                       <TableRow key={n.id} data-state={selectedNode === n.id ? 'selected' : undefined}>
                         <TableCell>
@@ -298,7 +277,7 @@ export default function JourneyReportPage() {
                           {n.type === 'exit' ? <span className="text-xs text-muted-foreground">Journey ends here</span> : (
                             <div className="flex items-center gap-2">
                               <Progress value={drop} className="w-24" aria-label={`${drop}% dropped off`} />
-                              <span className="text-xs tabular-nums text-muted-foreground">{fmtNum(c.dropped + c.waiting)} ({drop}%)</span>
+                              <span className="text-xs tabular-nums text-muted-foreground">{c.reached ? `${fmtNum(dropN)} (${drop}%)` : '–'}</span>
                             </div>
                           )}
                         </TableCell>
@@ -317,20 +296,20 @@ export default function JourneyReportPage() {
 
 function CodSection({ counts }: { counts: Record<string, NodeCounts> }) {
   const entered = counts['t']?.reached || counts[Object.keys(counts)[0]]?.reached || 0
-  const cod = counts['c_pay'] ? Math.round(counts['c_pay'].moved * 0.78) : entered
+  const cod = entered
   const outcomes = [
     { label: 'Confirmed', n: counts['x_conf']?.reached ?? 0 },
     { label: 'Cancelled', n: counts['x_canc']?.reached ?? 0 },
     { label: 'Address change requested', n: counts['x_addr']?.reached ?? 0 },
     { label: 'Unconfirmed', n: counts['x_unc']?.reached ?? 0 },
   ]
-  const total = outcomes.reduce((a, o) => a + o.n, 0) || 1
+  const total = outcomes.reduce((a, o) => a + o.n, 0)
   return (
     <div className="grid gap-6 lg:grid-cols-2">
       <SectionCard title="COD confirmation outcomes" description={`Share of COD orders by customer answer (${fmtNum(cod)} COD orders entered).`} contentClassName="space-y-3">
         {outcomes.map((o) => (
           <div key={o.label} className="space-y-1">
-            <div className="flex justify-between text-sm"><span>{o.label}</span><span className="tabular-nums text-muted-foreground">{fmtNum(o.n)} ({pct(o.n, total)}%)</span></div>
+            <div className="flex justify-between text-sm"><span>{o.label}</span><span className="tabular-nums text-muted-foreground">{fmtNum(o.n)} ({fmtPct(o.n, total)})</span></div>
             <Progress value={pct(o.n, total)} aria-label={`${o.label}: ${pct(o.n, total)}%`} />
           </div>
         ))}

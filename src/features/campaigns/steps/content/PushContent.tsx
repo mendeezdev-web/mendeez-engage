@@ -7,7 +7,6 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { products } from '@/data/mock'
 import { Field, MergeTagMenu, Panel, Setting } from '../../kit'
 import { PushPreview } from '../../previews'
 import { TestSend } from '../PreviewTest'
@@ -24,7 +23,7 @@ const PAGES = ['All pages', 'Home page only', 'Product pages', 'Collection pages
 export default function PushContent({ draft, errors, patch }: StepProps) {
   const p = draft.content.push
   const set = (v: Partial<typeof p>) => patch('content', { push: { ...p, ...v } })
-  const productImages = products.map((x) => ({ value: x.image, label: x.title }))
+  const productImages: { value: string; label: string }[] = [] // filled from the synced product catalogue
 
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_380px]">

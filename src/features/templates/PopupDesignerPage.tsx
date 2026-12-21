@@ -17,9 +17,8 @@ import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
 import { Textarea } from '@/components/ui/textarea'
-import { templates } from '@/data/mock'
-import { DraftWarning, EditorSkeleton, PanelHeading, SaveStatus, SwitchRow } from './chrome'
-import { collections, extraTemplates, folders } from './data'
+import { DraftWarning, EditorSkeleton, ConnectShopify, PanelHeading, SaveStatus, SwitchRow, TemplateGate } from './chrome'
+import { collections, folders, starterTemplates } from './data'
 import { useDraft, useHistory } from './history'
 import { uid } from './merge'
 import { upsertUserTemplate } from './store'
@@ -42,13 +41,13 @@ const EL_ICONS: Record<ElType, ReactNode> = { text: <Type className="size-4" />,
 
 export default function PopupDesignerPage() {
   const { id } = useParams<{ id: string }>()
-  return <Designer key={id} id={id} />
+  return <TemplateGate id={id}><Designer key={id} id={id} /></TemplateGate>
 }
 
 function Designer({ id }: { id: string }) {
   const h = useHistory<PopupDoc>(() => popupForTemplate(id))
   const doc = h.state
-  const baseName = useMemo(() => [...templates, ...extraTemplates].find((t) => t.id === id)?.name ?? 'Untitled pop-up', [id])
+  const baseName = useMemo(() => starterTemplates.find((t) => t.id === id)?.name ?? 'Untitled pop-up', [id])
   const [name, setName] = useState(baseName)
   const [selected, setSelected] = useState<string | null>(null)
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop')
@@ -72,7 +71,7 @@ function Designer({ id }: { id: string }) {
   }, [id])
   const lastSaved = useDraft(loaded, `engage:popup:${id}`, () => ({
     value: { doc, name },
-    tpl: id.startsWith('new') ? { id, name, channel: 'popup', folder: 'Acquisition', language: 'English', preview: doc.elements.find((e) => e.type === 'text')?.props.text ?? '', updatedAt: '2026-12-20' } : undefined,
+    tpl: id.startsWith('new') ? { id, name, channel: 'popup', folder: 'Acquisition', language: 'English', preview: doc.elements.find((e) => e.type === 'text')?.props.text ?? '', updatedAt: new Date().toISOString().slice(0, 10) } : undefined,
   }), [doc, name])
 
   const set = (patch: Partial<PopupDoc>, key?: string) => h.set((d) => ({ ...d, ...patch }), key)
@@ -107,7 +106,7 @@ function Designer({ id }: { id: string }) {
     if (!tplName.trim()) { toast.error('Give the template a name'); return }
     const tid = uid('utpl')
     try { localStorage.setItem(`engage:popup:${tid}`, JSON.stringify({ doc, name: tplName })) } catch { /* ignore */ }
-    upsertUserTemplate({ id: tid, name: tplName, channel: 'popup', folder: tplFolder, language: 'English', preview: doc.elements.find((e) => e.type === 'text')?.props.text ?? '', updatedAt: '2026-12-20' })
+    upsertUserTemplate({ id: tid, name: tplName, channel: 'popup', folder: tplFolder, language: 'English', preview: doc.elements.find((e) => e.type === 'text')?.props.text ?? '', updatedAt: new Date().toISOString().slice(0, 10) })
     setTplOpen(false)
     toast.success(`Saved as template "${tplName}"`)
   }
@@ -277,6 +276,7 @@ function ElSettings({ el, onChange }: { el: PopupEl; onChange: (p: Record<string
       )}
       {el.type === 'products' && (
         <>
+          {collections.length === 0 && <ConnectShopify className="py-3" />}
           <Field label="Collection"><SelectField value={p.collection} onChange={(v) => onChange({ collection: v })} options={collections.map((c) => ({ value: c.name, label: c.name }))} /></Field>
           <Field label="Number of products"><SegField value={String(p.count)} onChange={(v) => onChange({ count: Number(v) })} options={[1, 2, 3, 4].map((n) => ({ value: String(n), label: String(n) }))} /></Field>
           <Field label="Products per row"><SegField value={String(p.perRow)} onChange={(v) => onChange({ perRow: Number(v) })} options={[1, 2, 3, 4].map((n) => ({ value: String(n), label: String(n) }))} /></Field>

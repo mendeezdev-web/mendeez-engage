@@ -124,8 +124,15 @@ function useToggle() {
   return { hidden, toggle }
 }
 
-function ChartFrame({ ariaLabel, height = 260, series, legend, hidden, onToggle, className, children }: {
+function NoData({ height, className }: { height: number; className?: string }) {
+  return <div className={cn('flex w-full items-center justify-center rounded-md border border-dashed text-sm text-muted-foreground', className)} style={{ height }}>No data yet</div>
+}
+
+const hasValues = (data: ChartRow[], series: ChartSeries[]) => data.some((r) => series.some((s) => Number(r[s.key]) > 0))
+
+function ChartFrame({ ariaLabel, height = 260, series, data, legend, hidden, onToggle, className, children }: {
   ariaLabel: string
+  data: ChartRow[]
   height?: number
   series: ChartSeries[]
   legend?: boolean
@@ -136,6 +143,7 @@ function ChartFrame({ ariaLabel, height = 260, series, legend, hidden, onToggle,
 }) {
   const config = useMemo<ChartConfig>(() => Object.fromEntries(series.map((s, i) => [s.key, { label: s.label, color: seriesColor(s, i) }])), [series])
   const showLegend = legend ?? series.length > 1
+  if (!hasValues(data, series)) return <NoData height={height} className={className} />
   return (
     <div className={cn('w-full', className)}>
       <ChartContainer config={config} role="group" aria-label={ariaLabel} className="aspect-auto w-full" style={{ height }}>
@@ -280,6 +288,7 @@ export function DonutChart({ data, ariaLabel, valueFormatter, centerLabel = 'Tot
   const total = visible.reduce((a, d) => a + d.value, 0)
   const grand = colored.reduce((a, d) => a + d.value, 0)
   const config = useMemo<ChartConfig>(() => Object.fromEntries(colored.map((d) => [d.name, { label: d.name }])), [colored])
+  if (grand <= 0) return <NoData height={size} className={className} />
   return (
     <div className={cn('flex flex-wrap items-center gap-x-8 gap-y-4', className)}>
       <div className="relative shrink-0" style={{ width: size, height: size }}>
@@ -328,9 +337,10 @@ export function FunnelBars({ steps, ariaLabel, valueFormatter, className }: {
   className?: string
 }) {
   const fmt = valueFormatter ?? ((v: number) => v.toLocaleString('en-PK'))
-  const first = steps[0]?.value || 1
-  const data = steps.map((s) => ({ ...s, pct: Math.round((s.value / first) * 100) }))
+  const first = steps[0]?.value || 0
+  const data = steps.map((s) => ({ ...s, pct: first > 0 ? Math.round((s.value / first) * 100) : 0 }))
   const config: ChartConfig = { value: { label: 'Count', color: 'var(--chart-1)' } }
+  if (first <= 0) return <NoData height={steps.length * 44 + 8} className={className} />
   return (
     <ChartContainer config={config} role="group" aria-label={ariaLabel} className={cn('aspect-auto w-full', className)} style={{ height: steps.length * 44 + 8 }}>
       <BarChart data={data} layout="vertical" accessibilityLayer margin={{ top: 0, right: 112, left: 0, bottom: 0 }} barCategoryGap="20%">

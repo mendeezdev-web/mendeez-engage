@@ -18,7 +18,8 @@ import { cn } from '@/lib/utils'
 import { ChannelPicker } from './channel-picker'
 import { Logo } from './logo'
 import { NotificationsPopover } from '@/features/settings/NotificationsPopover'
-import { fmtRs } from '@/data/mock'
+import { campaigns } from '@/data/collections'
+import { fmtNum, fmtRs } from '@/lib/format'
 
 interface NavItem { to: string; label: string; icon: LucideIcon; end?: boolean; subs?: readonly (readonly [string, string])[] }
 interface NavGroup { label?: string; items: NavItem[] }
@@ -119,6 +120,10 @@ function ThemeToggle() {
   )
 }
 
+// Totals across all campaigns; the summary is hidden until there is something to report.
+const totals = campaigns.reduce((t, c) => ({ revenue: t.revenue + c.revenue, conversions: t.conversions + c.conversions }), { revenue: 0, conversions: 0 })
+const summary = campaigns.length > 0 ? totals : null
+
 export function AppShell({ children, user }: { children: ReactNode; user?: ShellUser | null }) {
   const pathname = usePathname()
   const router = useRouter()
@@ -198,10 +203,14 @@ export function AppShell({ children, user }: { children: ReactNode; user?: Shell
           <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setPaletteOpen(true)} aria-label="Search pages"><Search className="size-4" aria-hidden /></Button>
 
           <div className="ml-auto flex items-center gap-2 text-sm md:gap-3">
-            <div className="hidden text-muted-foreground xl:block">
-              Last 7 days (sample data): <span className="font-medium text-foreground tabular-nums">{fmtRs(4_820_000)}</span> revenue · <span className="font-medium text-foreground tabular-nums">1,284</span> conversions
-            </div>
-            <Separator orientation="vertical" className="hidden h-5 xl:block" />
+            {summary && (
+              <>
+                <div className="hidden text-muted-foreground xl:block">
+                  Campaigns: <span className="font-medium text-foreground tabular-nums">{fmtRs(summary.revenue)}</span> revenue · <span className="font-medium text-foreground tabular-nums">{fmtNum(summary.conversions)}</span> conversions
+                </div>
+                <Separator orientation="vertical" className="hidden h-5 xl:block" />
+              </>
+            )}
             <ThemeToggle />
             <NotificationsPopover />
             <DropdownMenu>

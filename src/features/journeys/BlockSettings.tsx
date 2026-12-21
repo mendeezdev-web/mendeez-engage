@@ -11,7 +11,8 @@ import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { segments, templates } from '@/data/mock'
+import { segments, templates } from '@/data/collections'
+import { fmtNum } from '@/lib/format'
 import { isBranching, outputsOf } from './graph'
 import { Field, FieldSelect } from './ui-bits'
 import { blockMeta, CHANNELS, EVENT_OPTIONS, TIME_UNITS } from './types'
@@ -157,7 +158,7 @@ function Body({ node, c, set }: { node: FlowNode; c: Cfg; set: (p: Cfg) => void 
           {c.kind === 'event' && <Field label="Event"><FieldSelect value={c.event} onChange={(v) => set({ event: v })} options={EVENT_OPTIONS} placeholder="Choose an event" /></Field>}
           {c.kind === 'segment' && (
             <Field label="Segment" hint="Scheduled journeys take in whoever matches the journey segment.">
-              <FieldSelect value={segments.find((s) => s.name === c.segmentName)?.id ?? ''} onChange={(v) => set({ segmentName: segments.find((s) => s.id === v)?.name ?? '' })} options={segments.map((s) => ({ value: s.id, label: `${s.name} (${s.size.toLocaleString('en-PK')})` }))} placeholder="Journey segment" />
+              <FieldSelect value={segments.find((s) => s.name === c.segmentName)?.id ?? ''} onChange={(v) => set({ segmentName: segments.find((s) => s.id === v)?.name ?? '' })} options={segments.map((s) => ({ value: s.id, label: `${s.name} (${fmtNum(s.size)})` }))} placeholder="Journey segment" />
             </Field>
           )}
           {c.kind === 'date' && (

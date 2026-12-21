@@ -15,54 +15,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { events, fmtNum } from '@/data/mock'
-import type { EventDef } from '@/data/types'
-
-type Example = { at: string; who: string; values: Record<string, string | number> }
-
-const cities = ['Lahore', 'Karachi', 'Islamabad', 'Faisalabad', 'Rawalpindi']
-const people = ['Ayesha Khan', 'Bilal Ahmed', 'Fatima Noor', 'Usman Raza', 'Sana Malik', 'Anonymous visitor']
-const productNames = ['Winter Embroidered Kurta', 'Wool Blend Shawl', 'Slim Fit Trousers', 'Classic Oxford Shirt']
-const times = ['2026-12-20 10:04:12', '2026-12-20 10:03:51', '2026-12-20 10:02:30', '2026-12-20 09:59:08', '2026-12-20 09:57:44']
-
-function sample(prop: string, i: number): string | number {
-  const pick = <T,>(a: T[]) => a[i % a.length]
-  switch (prop) {
-    case 'url': return pick(['/', '/collections/winter-2026', '/products/winter-embroidered-kurta', '/cart', '/pages/sale'])
-    case 'page_type': return pick(['home', 'collection', 'product', 'cart', 'page'])
-    case 'traffic_source': return pick(['instagram', 'direct', 'google', 'whatsapp', 'facebook'])
-    case 'device': return pick(['mobile', 'mobile', 'desktop', 'mobile', 'tablet'])
-    case 'product': return pick(productNames)
-    case 'variant': return pick(['M / Black', 'L / Navy', 'S / Maroon', 'XL / Grey', 'M / Cream'])
-    case 'category': return pick(['Kurta', 'Shawls', 'Trousers', 'Shirts'])
-    case 'collection': return pick(['Winter 2026', 'Essentials', 'Winter 2026', 'Sale', 'New In'])
-    case 'price': return pick([5900, 3800, 3200, 3500, 4900])
-    case 'search_term': return pick(['kurta', 'shawl', 'black trouser', 'gift', 'sale'])
-    case 'results': return pick([24, 12, 8, 31, 5])
-    case 'quantity': return pick([1, 2, 1, 1, 3])
-    case 'cart_total': return pick([4900, 8700, 3200, 12400, 5900])
-    case 'items': return pick([1, 2, 3, 1, 2])
-    case 'order_id': return `MD-${10482 + i}`
-    case 'categories': return pick(['Kurta', 'Kurta, Shawls', 'Trousers', 'Shirts', 'Winter'])
-    case 'total': return pick([9800, 6400, 3200, 14100, 4900])
-    case 'discount': return pick([0, 500, 0, 980, 0])
-    case 'payment_method': return pick(['COD', 'COD', 'Prepaid', 'COD', 'Prepaid'])
-    case 'city': return pick(cities)
-    case 'stage': return pick(['approved', 'dispatched', 'delivered', 'cancelled', 'returned'])
-    case 'source': return pick(['pop-up', 'checkout', 'outlet', 'pop-up', 'checkout'])
-    case 'channel': return pick(['whatsapp', 'email', 'sms', 'whatsapp', 'push'])
-    case 'campaign_id': return pick(['cm1', 'cm4', 'cm1', 'cm2', 'cm4'])
-    default: return `${prop}_${i + 1}`
-  }
-}
-
-function examplesFor(e: EventDef): Example[] {
-  return Array.from({ length: 5 }, (_, i) => ({
-    at: times[i],
-    who: e.name === 'Page Viewed' || e.name === 'Collection Viewed' || e.name === 'Searched' ? people[(i + 2) % people.length] : people[i % people.length],
-    values: Object.fromEntries(e.props.map((p) => [p, sample(p, i + e.name.length)])),
-  }))
-}
+import { events } from '@/data/collections'
+import { fmtNum } from '@/lib/format'
 
 const usedIn = ['Segments', 'Goals', 'Journey triggers', 'Reports']
 const sourceOrder = ['All', 'Website', 'Shopify', 'OMS', 'Messaging']
@@ -70,7 +24,7 @@ const sourceOrder = ['All', 'Website', 'Shopify', 'OMS', 'Messaging']
 export default function EventsPage() {
   const [query, setQuery] = useState('')
   const [source, setSource] = useState('All')
-  const [open, setOpen] = useState<string | null>('Complete Order')
+  const [open, setOpen] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => { const t = setTimeout(() => setLoading(false), 350); return () => clearTimeout(t) }, [])
@@ -80,27 +34,21 @@ export default function EventsPage() {
     [query, source],
   )
   const total = events.reduce((s, e) => s + e.count30d, 0)
-  const top = [...events].sort((a, b) => b.count30d - a.count30d)[0]
-  const max = Math.max(...events.map((e) => e.count30d))
+  const top = total > 0 ? [...events].sort((a, b) => b.count30d - a.count30d)[0] : undefined
+  const max = Math.max(1, ...events.map((e) => e.count30d))
 
   return (
     <div>
       <PageHeader
         title="Events"
         description="Every tracked event with its properties, how often it fired in the last 30 days, and the latest examples. Use this to check tracking works."
-        actions={
-          <>
-            <span className="text-xs text-muted-foreground">Sample data until live tracking is connected</span>
-            <Button variant="outline" onClick={() => toast.success('Test event sent. It will appear in the examples within a few seconds.')}>Send test event</Button>
-          </>
-        }
       />
 
       <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard label="Event types" value={events.length} hint="Standard and custom" loading={loading} />
         <StatCard label="Events in 30 days" value={fmtNum(total)} hint="All sources" loading={loading} />
-        <StatCard label="Most frequent" value={top.name} hint={`${fmtNum(top.count30d)} in 30 days`} loading={loading} />
-        <StatCard label="Last event received" value="2 min ago" hint="Tracking is healthy" loading={loading} />
+        <StatCard label="Most frequent" value={top ? top.name : '–'} hint={top ? `${fmtNum(top.count30d)} in 30 days` : 'No events received yet'} loading={loading} />
+        <StatCard label="Last event received" value="–" hint="No events received yet" loading={loading} />
       </div>
 
       <FilterBar>
@@ -158,7 +106,7 @@ export default function EventsPage() {
                       <TableCell><Badge variant="secondary">{e.source}</Badge></TableCell>
                       <TableCell>
                         <div className="flex items-center justify-end gap-3">
-                          <DataBar value={Math.max(3, (e.count30d / max) * 100)} label={`${e.name}: share of the most frequent event`} className="w-20" />
+                          <DataBar value={e.count30d > 0 ? Math.max(3, (e.count30d / max) * 100) : 0} label={`${e.name}: share of the most frequent event`} className="w-20" />
                           <span className="w-20 text-right tabular-nums">{fmtNum(e.count30d)}</span>
                         </div>
                       </TableCell>
@@ -175,24 +123,7 @@ export default function EventsPage() {
                               <Button variant="outline" onClick={() => { void navigator.clipboard?.writeText(JSON.stringify({ event: e.name, properties: Object.fromEntries(e.props.map((p) => [p, ''])) }, null, 2)); toast.success('Example API payload copied') }}><Copy /> Copy API payload</Button>
                             </div>
                             <h3>Latest examples</h3>
-                            <Table>
-                              <TableHeader>
-                                <TableRow>
-                                  <TableHead>Time</TableHead>
-                                  <TableHead>Customer</TableHead>
-                                  {e.props.map((p) => <TableHead key={p}>{p}</TableHead>)}
-                                </TableRow>
-                              </TableHeader>
-                              <TableBody>
-                                {examplesFor(e).map((ex, i) => (
-                                  <TableRow key={i}>
-                                    <TableCell className="whitespace-nowrap text-muted-foreground tabular-nums">{ex.at}</TableCell>
-                                    <TableCell className="whitespace-nowrap">{ex.who}</TableCell>
-                                    {e.props.map((p) => <TableCell key={p} className="whitespace-nowrap tabular-nums">{String(ex.values[p])}</TableCell>)}
-                                  </TableRow>
-                                ))}
-                              </TableBody>
-                            </Table>
+                            <EmptyState className="py-6" title="No events received yet" description="Examples of this event appear here once your store or website sends it." />
                           </div>
                         </TableCell>
                       </TableRow>

@@ -41,18 +41,8 @@ const kindMeta: Record<NoticeKind, { label: string; description: string; importa
   weekly: { label: 'Weekly results summary', description: 'Sent every Monday morning to managers.', important: true },
 }
 
-const initial: Notice[] = [
-  { id: 'n1', kind: 'health', severity: 'critical', title: 'WhatsApp quality rating dropped to Medium', body: 'Too many blocks on "Winter Launch". Pause marketing sends until it recovers.', at: '10 min ago', href: '/settings/channels', read: false },
-  { id: 'n2', kind: 'approval', severity: 'warning', title: 'Campaign waiting for approval', body: '"White Friday Early Access" (3,100 customers) needs a manager to approve it.', at: '42 min ago', href: '/campaigns/cm2', read: false },
-  { id: 'n3', kind: 'template', severity: 'critical', title: 'WhatsApp template rejected', body: '"Shipped" (Urdu): the variable placement is not allowed. Edit and resubmit.', at: '2 hours ago', href: '/templates', read: false },
-  { id: 'n4', kind: 'journey', severity: 'warning', title: 'Journey paused because of an error', body: '"Abandoned cart" has a Send block with missing content.', at: '3 hours ago', href: '/journeys/j2', read: false },
-  { id: 'n5', kind: 'health', severity: 'warning', title: 'SMS balance running low', body: 'Rs 8,200 left. At the current rate this lasts about 2 days.', at: 'Yesterday', href: '/settings/channels', read: true },
-  { id: 'n6', kind: 'campaign', severity: 'success', title: 'Campaign finished', body: '"Winter Kurta Launch" sent to 9,700 customers. 412 conversions, Rs 3,120,000 revenue.', at: 'Yesterday', href: '/campaigns/cm1', read: true },
-  { id: 'n7', kind: 'upload', severity: 'info', title: 'CSV upload finished', body: 'outlet-lahore-dec.csv: 1,980 new, 120 updated, 40 rows with errors.', at: '3 days ago', href: '/audience/upload', read: true },
-  { id: 'n8', kind: 'template', severity: 'success', title: 'WhatsApp template approved', body: '"COD Order Confirmation" is approved and ready to use.', at: '4 days ago', href: '/templates', read: true },
-  { id: 'n9', kind: 'weekly', severity: 'info', title: 'Weekly results summary', body: 'Last week: Rs 4.8M revenue from the platform, 1,284 conversions, COD confirmation rate 82%.', at: 'Monday', href: '/reports/dashboard', read: true },
-  { id: 'n10', kind: 'campaign', severity: 'warning', title: 'Campaign paused', body: '"Weekly Bestsellers" was paused by Sameer.', at: '6 days ago', href: '/campaigns/cm4', read: true },
-]
+// Notifications are created by the backend (campaign, template and channel events). None are seeded.
+const initial: Notice[] = []
 
 interface Pref { bell: boolean; email: boolean }
 type Prefs = Record<NoticeKind, Pref>

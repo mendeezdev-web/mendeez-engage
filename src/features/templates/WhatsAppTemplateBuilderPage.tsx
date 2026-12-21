@@ -17,19 +17,19 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Textarea } from '@/components/ui/textarea'
-import { fmtNum, fmtRs, templates } from '@/data/mock'
-import { customers, customerVars, defaultTestNumbers, extraTemplates, WA_REJECTION } from './data'
+import { fmtNum, fmtRs } from '@/lib/format'
+import { customers, customerVars, defaultTestNumbers, sampleVars, starterTemplates } from './data'
 import { EditorContext, type Upload } from './email/context'
 import { ImagePicker } from './email/ImagePicker'
 import { useDraft, useHistory } from './history'
 import { uid } from './merge'
-import { DraftWarning, SaveStatus, hasUrdu } from './chrome'
+import { DraftWarning, SaveStatus, hasUrdu, TemplateGate } from './chrome'
 import { Field, SegField, SelectField, clockNow, readDataUrl } from './ui'
 import { checkWa, estCost, fillWa, VAR_FIELDS, varsOf, waForTemplate, type HeaderType, type WaButton, type WaTemplate } from './whatsapp/model'
 
 export default function WhatsAppTemplateBuilderPage() {
   const { id } = useParams<{ id: string }>()
-  return <Builder key={id} id={id} />
+  return <TemplateGate id={id}><Builder key={id} id={id} /></TemplateGate>
 }
 
 const RISK_STYLE = { high: 'destructive', medium: 'outline', low: 'secondary' } as const
@@ -40,13 +40,12 @@ function Builder({ id }: { id: string }) {
   const [loaded, setLoaded] = useState(false)
   const [loadFailed, setLoadFailed] = useState(false)
   const [uploads, setUploads] = useState<Upload[]>([])
-  const [profile, setProfile] = useState('c1')
+  const [profile, setProfile] = useState('sample')
   const [submitOpen, setSubmitOpen] = useState(false)
   const [testOpen, setTestOpen] = useState(false)
   const [numbers, setNumbers] = useState<string[]>(defaultTestNumbers)
-  const [picked, setPicked] = useState<string[]>([defaultTestNumbers[0]])
+  const [picked, setPicked] = useState<string[]>([])
   const [newNum, setNewNum] = useState('')
-  const [reviewing, setReviewing] = useState(false)
   const bodyRef = useRef<HTMLTextAreaElement>(null)
 
   const set = (patch: Partial<WaTemplate>, key?: string) => h.set((d) => ({ ...d, ...patch }), key)
@@ -56,7 +55,6 @@ function Builder({ id }: { id: string }) {
     try {
       const raw = localStorage.getItem(`engage:wa:${id}`)
       if (raw) h.reset(JSON.parse(raw) as WaTemplate)
-      else if (WA_REJECTION[id]) h.reset({ ...waForTemplate(id), rejectionReason: WA_REJECTION[id] })
       const n = localStorage.getItem('engage:wa-test-numbers')
       if (n) setNumbers(JSON.parse(n))
     } catch { setLoadFailed(true) }
@@ -65,14 +63,14 @@ function Builder({ id }: { id: string }) {
   }, [id])
   const lastSaved = useDraft(loaded, `engage:wa:${id}`, () => ({
     value: t,
-    tpl: id.startsWith('new') ? { id, name: t.name, channel: 'whatsapp', folder: 'Campaigns', language: t.language, preview: t.body, updatedAt: '2026-12-20' } : undefined,
+    tpl: id.startsWith('new') ? { id, name: t.name, channel: 'whatsapp', folder: 'Campaigns', language: t.language, preview: t.body, updatedAt: new Date().toISOString().slice(0, 10) } : undefined,
   }), [t])
 
   const vars = useMemo(() => varsOf(t), [t])
   const check = useMemo(() => checkWa(t), [t])
-  const values = useMemo(() => customerVars(customers.find((c) => c.id === profile) ?? null), [profile])
+  const values = useMemo(() => profile === 'sample' ? sampleVars : customerVars(customers.find((c) => c.id === profile) ?? null), [profile])
   const locked = t.status === 'pending' || t.status === 'approved'
-  const baseName = [...templates, ...extraTemplates].find((x) => x.id === id)?.name ?? 'New WhatsApp template'
+  const baseName = starterTemplates.find((x) => x.id === id)?.name ?? 'New WhatsApp template'
   const rtl = t.language === 'Urdu' || hasUrdu(t.body)
   const editable = t.status !== 'pending'
 
@@ -102,19 +100,9 @@ function Builder({ id }: { id: string }) {
   const submit = () => {
     const errors = check.findings.filter((f) => f.level === 'high')
     if (errors.length) { toast.error(`Fix ${errors.length} problem${errors.length > 1 ? 's' : ''} before submitting`, { description: errors[0].title }); setSubmitOpen(false); return }
-    set({ status: 'pending', rejectionReason: undefined, submittedAt: '2026-12-20 ' + clockNow().slice(0, 5) })
+    set({ status: 'pending', rejectionReason: undefined, submittedAt: new Date().toISOString().slice(0, 10) + ' ' + clockNow().slice(0, 5) })
     setSubmitOpen(false)
-    toast.success('Submitted to Meta for approval', { description: 'Reviews usually take a few minutes up to 24 hours. The status updates here.' })
-  }
-  const simulateReview = () => {
-    setReviewing(true)
-    setTimeout(() => {
-      setReviewing(false)
-      if (check.risk === 'high') {
-        set({ status: 'rejected', rejectionReason: `Rejected by Meta: ${check.findings.find((f) => f.level === 'high')?.detail ?? 'the content does not meet the WhatsApp template policy.'}` })
-        toast.error('Meta rejected this template')
-      } else { set({ status: 'approved', rejectionReason: undefined }); toast.success('Meta approved this template') }
-    }, 1200)
+    toast.success('Marked as submitted', { description: 'Meta reviews it once WhatsApp is connected under Settings. The status updates here when Meta answers.' })
   }
   const sendTest = () => {
     if (!picked.length) { toast.error('Pick at least one number'); return }
@@ -129,7 +117,8 @@ function Builder({ id }: { id: string }) {
     try { localStorage.setItem('engage:wa-test-numbers', JSON.stringify(next)) } catch { /* ignore */ }
   }
 
-  const cost = estCost(t.category, 9700)
+  const reachable = customers.filter((c) => c.phone).length
+  const cost = estCost(t.category, reachable)
   const headerPreview = (() => {
     const hd = t.header
     if (hd.type === 'text') return <div className="px-2.5 pt-2 text-sm font-semibold">{fillWa(hd.text, t, values)}</div>
@@ -231,7 +220,7 @@ function Builder({ id }: { id: string }) {
 
         <div className="space-y-4 xl:sticky xl:top-4 xl:self-start">
           <SectionCard title="Phone preview" description="Variables are filled from a customer profile." contentClassName="space-y-3">
-              <SelectField aria-label="Preview as customer" size="sm" value={profile} onChange={setProfile} options={customers.map((c) => ({ value: c.id, label: c.name }))} />
+              <SelectField aria-label="Preview as customer" size="sm" value={profile} onChange={setProfile} options={[{ value: 'sample', label: 'Placeholder values' }, ...customers.map((c) => ({ value: c.id, label: c.name }))]} />
               <PhoneMockup channel="whatsapp" title="Mendeez" bubble={false} className="h-[28rem] w-72">
                 <div className="max-w-[92%] overflow-hidden rounded-lg rounded-tl-sm border bg-card" dir={rtl ? 'rtl' : 'ltr'} lang={rtl ? 'ur' : undefined}>
                   {headerPreview}
@@ -246,7 +235,9 @@ function Builder({ id }: { id: string }) {
                 </div>
               </PhoneMockup>
               <p className="border-t pt-3 text-xs text-muted-foreground tabular-nums">
-                Estimated cost for {fmtNum(9700)} recipients: <span className="font-medium text-foreground">{fmtRs(cost.total)}</span> ({fmtRs(cost.per)} per {t.category} message, {fmtNum(9700)} reachable customers).
+                {reachable === 0
+                  ? <>Estimated cost: <span className="font-medium text-foreground">–</span>. No customers with a phone number yet. The rate is {fmtRs(cost.per)} per {t.category} message.</>
+                  : <>Estimated cost for {fmtNum(reachable)} recipients: <span className="font-medium text-foreground">{fmtRs(cost.total)}</span> ({fmtRs(cost.per)} per {t.category} message).</>}
               </p>
           </SectionCard>
 
@@ -274,7 +265,6 @@ function Builder({ id }: { id: string }) {
               <div className="flex items-center justify-between"><span className="text-muted-foreground">Status</span><StatusBadge status={t.status} /></div>
               {t.submittedAt && <div className="flex items-center justify-between"><span className="text-muted-foreground">Submitted</span><span className="tabular-nums">{t.submittedAt}</span></div>}
               {t.status === 'rejected' && t.rejectionReason && <p className="rounded-md bg-muted p-2 text-xs">{t.rejectionReason}</p>}
-              {t.status === 'pending' && <Button size="sm" variant="outline" disabled={reviewing} onClick={simulateReview}>{reviewing ? 'Meta is reviewing...' : 'Simulate Meta decision (demo)'}</Button>}
               {t.status === 'draft' && <p className="text-xs text-muted-foreground">Draft. Submit it to Meta from the button above. Only approved templates can be used in campaigns.</p>}
               <Button size="sm" variant="ghost" onClick={() => { try { localStorage.setItem(`engage:wa:${id}`, JSON.stringify(t)); toast.success('Draft saved') } catch { /* ignore */ } }}><Save /> Save draft</Button>
           </SectionCard>
@@ -296,7 +286,7 @@ function Builder({ id }: { id: string }) {
 
       <Dialog open={testOpen} onOpenChange={setTestOpen}>
         <DialogContent>
-          <DialogHeader><DialogTitle>Send a test on WhatsApp</DialogTitle><DialogDescription>Sent to your own numbers with variables filled from {customers.find((c) => c.id === profile)?.name}.</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>Send a test on WhatsApp</DialogTitle><DialogDescription>Sent to your own numbers with variables filled from {profile === 'sample' ? 'placeholder values' : customers.find((c) => c.id === profile)?.name}.</DialogDescription></DialogHeader>
           {t.status !== 'approved' && <Alert><AlertTriangle /><AlertTitle>Not approved yet</AlertTitle><AlertDescription>Meta only delivers approved templates. This test is simulated until the template is approved.</AlertDescription></Alert>}
           <div className="space-y-1.5">
             {numbers.map((n) => (

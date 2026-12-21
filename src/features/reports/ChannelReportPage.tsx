@@ -10,13 +10,16 @@ import { PageHeader } from '@/components/app/page-header'
 import { StatCard } from '@/components/app/stat-card'
 import { ChannelBadge } from '@/components/app/channel'
 import { StatusBadge } from '@/components/app/status-badge'
+import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { campaigns, fmtNum, fmtRs, journeys } from '@/data/mock'
+import { campaigns, journeys } from '@/data/collections'
+import { MESSAGE_COST } from '@/data/rates'
+import { fmtNum, fmtRs } from '@/lib/format'
 import type { Channel } from '@/data/types'
-import { channelList, channelStats, channelTrend, type ChannelMetric } from './data'
-import { ChartCard, DateRangeFilter, defaultRange, ExportButton, pct, ReportBoundary, ReportSkeleton, rsCompact, SampleDataNote, toRows, useReportReady, type Range } from './shared'
+import { campaignsInRange, channelList, channelStats, channelTrend, hasValues, type ChannelMetric } from './data'
+import { ChartCard, DateRangeFilter, defaultRange, ExportButton, NoData, pct, ReportBoundary, ReportSkeleton, rsCompact, toRows, useReportReady, type Range } from './shared'
 import { SimpleSelect } from '@/components/app/simple-select'
 import { channelMeta } from '@/components/app/channel'
 
@@ -29,7 +32,7 @@ const metricOptions: { value: ChannelMetric; label: string }[] = [
   { value: 'revenue', label: 'Revenue' },
 ]
 
-const safe = (n: number, d: number) => (d > 0 ? (n / d) * 100 : 0)
+const safe = (n: number, d: number) => (d > 0 ? (n / d) * 100 : NaN)
 
 export default function ChannelReportPage() {
   return (
@@ -49,7 +52,7 @@ function ChannelReport() {
   const [metric, setMetric] = useState<ChannelMetric>('sent')
   const d = range.days
 
-  const rows = useMemo(() => channelStats(d), [d])
+  const rows = useMemo(() => channelStats(d, range.endAgo), [d, range.endAgo])
   const visible = channel === 'all' ? rows : rows.filter((r) => r.channel === channel)
   const trend = useMemo(() => channelTrend(d, metric, range.endAgo), [d, metric, range.endAgo])
   const shown = (channel === 'all' ? channelList : [channel as Channel])
@@ -59,8 +62,10 @@ function ChannelReport() {
     { sent: 0, delivered: 0, opened: 0, clicked: 0, converted: 0, revenue: 0, cost: 0 },
   )
 
-  const campRows = campaigns.filter((c) => channel === 'all' || c.channel === channel)
+  const campRows = campaignsInRange(d, range.endAgo).filter((c) => channel === 'all' || c.channel === channel)
   const journeyRows = journeys
+  const hasAny = campaigns.length > 0
+  const hasTrend = hasValues(trend)
   const metricLabel = metricOptions.find((m) => m.value === metric)!.label
 
   return (
@@ -78,7 +83,7 @@ function ChannelReport() {
           />
         }
       />
-      <FilterBar actions={<SampleDataNote />}>
+      <FilterBar>
         <SimpleSelect aria-label="Channel" className="w-40" value={channel} onChange={setChannel} options={[{ value: 'all', label: 'All channels' }, ...channelList.map((c) => ({ value: c, label: channelMeta[c].label }))]} />
         <DateRangeFilter value={range} onChange={setRange} />
       </FilterBar>
@@ -89,7 +94,7 @@ function ChannelReport() {
         <StatCard label="Clicked" value={fmtNum(tot.clicked)} hint={`${pct(safe(tot.clicked, tot.delivered))} of delivered`} />
         <StatCard label="Converted" value={fmtNum(tot.converted)} hint={`${pct(safe(tot.converted, tot.clicked))} of clicks`} />
         <StatCard label="Revenue" value={fmtRs(tot.revenue)} hint={`Cost ${fmtRs(tot.cost)}`} />
-        <StatCard label="Return on spend" value={tot.cost > 0 ? `${(tot.revenue / tot.cost).toFixed(1)}x` : 'n/a'} hint="Revenue / messaging cost" />
+        <StatCard label="Return on spend" value={tot.cost > 0 ? `${(tot.revenue / tot.cost).toFixed(1)}x` : '\u2013'} hint="Revenue / messaging cost" />
       </div>
 
       <Alert>
@@ -122,17 +127,20 @@ function ChannelReport() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {visible.map((r) => (
+                {!hasAny && (
+                  <TableRow><TableCell colSpan={9}><NoData title="No campaigns sent yet" description="Channel results appear here after your first campaign is sent." action={<Button variant="outline" nativeButton={false} render={<Link href="/campaigns" />}>Go to campaigns</Button>} /></TableCell></TableRow>
+                )}
+                {hasAny && visible.map((r) => (
                   <TableRow key={r.channel}>
                     <TableCell><ChannelBadge channel={r.channel} /></TableCell>
                     <TableCell className="text-right tabular-nums">{fmtNum(r.sent)}</TableCell>
                     <TableCell className="text-right tabular-nums">{fmtNum(r.delivered)} <span className="text-xs text-muted-foreground">({pct(safe(r.delivered, r.sent), 0)})</span></TableCell>
-                    <TableCell className="text-right tabular-nums">{r.channel === 'sms' ? <span className="text-muted-foreground">n/a</span> : <>{fmtNum(r.opened)} <span className="text-xs text-muted-foreground">({pct(safe(r.opened, r.delivered), 0)})</span></>}</TableCell>
+                    <TableCell className="text-right tabular-nums">{r.channel === 'sms' ? <span className="text-muted-foreground">\u2013</span> : <>{fmtNum(r.opened)} <span className="text-xs text-muted-foreground">({pct(safe(r.opened, r.delivered), 0)})</span></>}</TableCell>
                     <TableCell className="text-right tabular-nums">{fmtNum(r.clicked)} <span className="text-xs text-muted-foreground">({pct(safe(r.clicked, r.delivered))})</span></TableCell>
                     <TableCell className="text-right tabular-nums">{fmtNum(r.converted)}</TableCell>
                     <TableCell className="text-right tabular-nums">{fmtRs(r.revenue)}</TableCell>
                     <TableCell className="text-right tabular-nums">{fmtRs(r.cost)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{r.cost > 0 ? `${r.roas.toFixed(0)}x` : 'n/a'}</TableCell>
+                    <TableCell className="text-right tabular-nums">{r.cost > 0 ? `${r.roas.toFixed(0)}x` : '\u2013'}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -146,11 +154,11 @@ function ChannelReport() {
                   <TableCell className="text-right tabular-nums">{fmtNum(tot.converted)}</TableCell>
                   <TableCell className="text-right tabular-nums">{fmtRs(tot.revenue)}</TableCell>
                   <TableCell className="text-right tabular-nums">{fmtRs(tot.cost)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{tot.cost > 0 ? `${(tot.revenue / tot.cost).toFixed(0)}x` : 'n/a'}</TableCell>
+                  <TableCell className="text-right tabular-nums">{tot.cost > 0 ? `${(tot.revenue / tot.cost).toFixed(0)}x` : '\u2013'}</TableCell>
                 </TableRow>
               </TableFooter>
             </Table>
-            <p className="mt-3 text-xs text-muted-foreground">Web pop-up "sent" counts impressions. Cost uses each provider&apos;s rates (WhatsApp Rs 5.20, SMS Rs 1.80 per part, email Rs 0.12 per message).</p>
+            <p className="mt-3 text-xs text-muted-foreground">Web pop-up "sent" counts impressions. Cost uses each provider&apos;s rates (WhatsApp Rs {MESSAGE_COST.whatsappMarketing.toFixed(2)}, SMS Rs {MESSAGE_COST.smsPart.toFixed(2)} per part, email Rs {MESSAGE_COST.email.toFixed(2)} per message).</p>
           </ChartCard>
 
           <ChartCard
@@ -163,7 +171,7 @@ function ChannelReport() {
               </>
             }
           >
-            <AnimatedBarChart
+            {!hasTrend ? <NoData description="This chart fills in once campaigns are sent in the selected range." /> : <AnimatedBarChart
               key={`${metric}-${channel}`}
               stacked
               ariaLabel={`${metricLabel} over time, stacked by channel`}
@@ -172,7 +180,7 @@ function ChannelReport() {
               height={280}
               valueFormatter={metric === 'revenue' ? rsCompact : undefined}
               series={shown.map((c) => ({ key: c, label: channelMeta[c].label, color: channelColor[c] }))}
-            />
+            />}
           </ChartCard>
         </TabsContent>
 
@@ -206,7 +214,7 @@ function ChannelReport() {
               </TableHeader>
               <TableBody>
                 {campRows.length === 0 && (
-                  <TableRow><TableCell colSpan={10}><EmptyState title="No campaigns on this channel" description="Campaigns sent on this channel appear here. Choose All channels to see every campaign." /></TableCell></TableRow>
+                  <TableRow><TableCell colSpan={10}><EmptyState title={hasAny ? 'No campaigns in this range' : 'No campaigns yet'} description={hasAny ? 'Choose a longer date range or another channel.' : 'Campaigns appear here after they are created and sent.'} action={hasAny ? undefined : <Button variant="outline" nativeButton={false} render={<Link href="/campaigns" />}>Go to campaigns</Button>} /></TableCell></TableRow>
                 )}
                 {campRows.map((c) => (
                   <TableRow key={c.id}>
@@ -219,7 +227,7 @@ function ChannelReport() {
                     <TableCell className="text-right tabular-nums">{fmtNum(c.conversions)}</TableCell>
                     <TableCell className="text-right tabular-nums">{fmtRs(c.revenue)}</TableCell>
                     <TableCell className="text-right tabular-nums">{fmtRs(c.cost)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{c.cost > 0 ? `${(c.revenue / c.cost).toFixed(0)}x` : 'n/a'}</TableCell>
+                    <TableCell className="text-right tabular-nums">{c.cost > 0 ? `${(c.revenue / c.cost).toFixed(0)}x` : '\u2013'}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -247,6 +255,9 @@ function ChannelReport() {
                 </TableRow>
               </TableHeader>
               <TableBody>
+                {journeyRows.length === 0 && (
+                  <TableRow><TableCell colSpan={7}><NoData title="No journeys yet" description="Journeys appear here once you publish one." action={<Button variant="outline" nativeButton={false} render={<Link href="/journeys" />}>Go to journeys</Button>} /></TableCell></TableRow>
+                )}
                 {journeyRows.map((j) => (
                   <TableRow key={j.id}>
                     <TableCell><Link href={`/journeys/${j.id}`} className="font-medium underline-offset-4 hover:underline">{j.name}</Link></TableCell>

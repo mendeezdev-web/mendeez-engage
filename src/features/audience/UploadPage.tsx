@@ -19,12 +19,12 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { fmtNum } from '@/data/mock'
+import { fmtNum } from '@/lib/format'
 import type { Channel } from '@/data/types'
 import { downloadCsv } from '@/lib/csv'
 import { isEmail, normalizePhone, readTable } from './lib'
 import { getPool, phoneDigits } from './pool'
-import { uploadStore, useUploads } from './store'
+import { useUploads } from './store'
 import { SimpleSelect } from '@/components/app/simple-select'
 
 const TARGETS = [
@@ -47,19 +47,8 @@ const GUESS: [RegExp, string][] = [
 ]
 const CHANNELS: Channel[] = ['whatsapp', 'sms', 'email', 'push']
 
-const SAMPLE = [
-  ['Full Name', 'Mobile', 'Email Address', 'City', 'Shirt Size', 'Birthday'],
-  ['Ayesha Khan', '0300 1234567', 'ayesha@example.com', 'Lahore', 'M', '1993-01-08'],
-  ['Hamid Raza', '0312-5550101', 'hamid.raza@example.com', 'Karachi', 'L', '1990-06-21'],
-  ['Mehwish Ali', '+92 333 4445566', '', 'Islamabad', 'S', '1998-11-02'],
-  ['Hamid Raza', '03125550101', 'hamid.raza@example.com', 'Karachi', 'L', '1990-06-21'],
-  ['Tariq Mahmood', '0300123', 'tariq@example.com', 'Multan', 'XL', ''],
-  ['Noreen Akhtar', '92 345 7778899', 'noreen.akhtar@example', 'Faisalabad', 'M', '1995-03-14'],
-  ['Sidra Waheed', '0321 9998877', 'sidra.w@example.com', 'Lahore', 'M', 'not a date'],
-  ['Bilal Ahmed', '+92 321 7654321', 'bilal.a@example.com', 'Karachi', 'L', ''],
-  ['Rabia Saleem', '', 'rabia.s@example.com', 'Peshawar', 'S', '1999-09-09'],
-  ['Kashif Nadeem', '0346 1112233', 'kashif.n@example.com', 'Sialkot', 'XL', '1988-12-30'],
-]
+// Header-only template: shows the column names the importer recognises. Contains no customer rows.
+const TEMPLATE = [['Full Name', 'Mobile', 'Email Address', 'City', 'Preferred Size', 'Birthday']]
 
 interface RowResult { row: string[]; line: number; status: 'new' | 'updated' | 'skipped' | 'duplicate' | 'error'; error?: string }
 
@@ -162,7 +151,7 @@ export default function UploadPage() {
     downloadCsv(`error_rows_${(file?.name ?? 'upload').replace(/\.\w+$/, '')}.csv`, [[...headers, 'line', 'problem'], ...problemRows.map((r) => [...r.row, r.line, r.error ?? ''])])
     toast.success(`Downloaded ${problemRows.length} error rows`)
   }
-  const downloadSample = () => downloadCsv('mendeez_customer_upload_sample.csv', SAMPLE)
+  const downloadSample = () => downloadCsv('mendeez_customer_upload_template.csv', TEMPLATE)
 
   const canImport = !!file && mappingIssues.length === 0 && sum.created + sum.updated > 0 && importing === null && source.trim() !== ''
   const timer = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -177,11 +166,6 @@ export default function UploadPage() {
       setImporting(Math.min(p, 100))
       if (p >= 100) {
         if (timer.current) clearInterval(timer.current)
-        uploadStore.set((l) => [{
-          id: `u${l.length + 6}`, file: file.name, by: 'Sameer', at: `2026-12-20 ${new Date().toTimeString().slice(0, 5)}`, rows: sum.total,
-          created: sum.created, updated: sum.updated, skipped: sum.skipped + sum.duplicates, errors: sum.errors, source: source.trim(),
-          status: sum.errors || sum.duplicates ? 'completed with errors' : 'completed',
-        }, ...l])
         toast.success(`Preview only: ${fmtNum(sum.created + sum.updated)} customers would be imported`, { description: `${fmtNum(sum.created)} new, ${fmtNum(sum.updated)} updated, ${fmtNum(sum.errors)} rows had errors. No profiles were changed.` })
         setImporting(null)
         reset()
@@ -201,7 +185,7 @@ export default function UploadPage() {
       <PageHeader
         title="Upload customer data"
         description="Import lists from events, outlets or old systems. Customers are matched by phone number first, then email."
-        actions={<Button variant="outline" onClick={downloadSample}><Download />Download sample CSV</Button>}
+        actions={<Button variant="outline" onClick={downloadSample}><Download />Download CSV template</Button>}
       />
 
       <Stepper
@@ -247,7 +231,6 @@ export default function UploadPage() {
               </div>
               <div className="flex flex-wrap justify-center gap-2">
                 <Button onClick={() => inputRef.current?.click()}>Choose file</Button>
-                <Button variant="outline" onClick={() => applyFile('sample_customers.csv', SAMPLE)}>Try with sample data</Button>
               </div>
             </div>
           )}

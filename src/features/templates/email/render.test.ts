@@ -83,3 +83,17 @@ describe('email audit', () => {
     expect(auditDoc(doc).some((i) => i.id === 'unsub')).toBe(false)
   })
 })
+
+describe('without Shopify products', () => {
+  it('renders a labelled placeholder and the audit warns', () => {
+    const b = withProps('products', { source: 'selected', productIds: [], perRow: 2 })
+    expect(html(b)).toContain('Product placeholder')
+    const doc = emptyDoc()
+    doc.sender.subject = 'Hi'
+    doc.rows = [newRow('1', undefined, [b])]
+    expect(auditDoc(doc).some((i) => i.id === 'prodnone-' + b.id)).toBe(true)
+  })
+  it('shows a placeholder for an image block with no source', () => {
+    expect(html(withProps('image', { src: '' }))).not.toContain('<img')
+  })
+})

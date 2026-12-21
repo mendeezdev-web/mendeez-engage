@@ -21,9 +21,9 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/in
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { approveCampaign, RejectCampaignDialog } from './approval'
-import { fmtNum, fmtRs } from '@/data/mock'
+import { fmtNum, fmtRs } from '@/lib/format'
 import type { Campaign } from '@/data/types'
-import { campaignActions, fmtPct, fmtSendAt, pct, typeMeta, useCampaigns } from './data'
+import { campaignActions, fmtRate, fmtSendAt, pct, typeMeta, useCampaigns } from './data'
 
 type Tab = 'all' | 'active' | 'scheduled' | 'draft' | 'paused' | 'completed'
 
@@ -181,8 +181,8 @@ export default function CampaignListPage() {
                     <TableCell>{started ? <Metric label="Clicked" value={fmtNum(c.clicked)} percent={pct(c.clicked, base)} /> : NONE}</TableCell>
                     <TableCell>{started ? <Metric label="Conversions" value={fmtNum(c.conversions)} percent={pct(c.conversions, base)} /> : NONE}</TableCell>
                     <TableCell>{started ? <Metric label="Revenue" value={fmtRs(c.revenue)} percent={pct(c.revenue, maxRevenue)} /> : NONE}</TableCell>
-                    <TableCell className="text-right tabular-nums">{started ? fmtPct(pct(c.clicked, base)) : '—'}</TableCell>
-                    <TableCell className="text-right tabular-nums">{started ? fmtPct(pct(c.conversions, base)) : '—'}</TableCell>
+                    <TableCell className="text-right tabular-nums">{started ? fmtRate(c.clicked, base) : '—'}</TableCell>
+                    <TableCell className="text-right tabular-nums">{started ? fmtRate(c.conversions, base) : '—'}</TableCell>
                     <TableCell className="pr-4">
                       <DropdownMenu>
                         <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label={`Actions for ${c.name}`} />}>

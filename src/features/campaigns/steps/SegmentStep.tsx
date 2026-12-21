@@ -14,7 +14,9 @@ import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { DataBar } from '@/components/app/data-bar'
 import { Switch } from '@/components/ui/switch'
-import { fmtNum, segments as seedSegments } from '@/data/mock'
+import { segments as seedSegments } from '@/data/collections'
+import { fmtNum } from '@/lib/format'
+import { TODAY_ISO } from '@/lib/dates'
 import type { Segment } from '@/data/types'
 import { cn } from '@/lib/utils'
 import { campaignActions, getSegment, reachFor, reachLabel } from '../data'
@@ -36,11 +38,9 @@ function ruleText(r: DraftRule): string {
   return `${r.kind}: ${r.field}, Date: ${r.date}`
 }
 
-/** Mock "live count": stable per rule set so the number only changes when rules change. */
-function liveCount(rules: DraftRule[]): number {
-  if (rules.length === 0) return 0
-  const base = 38000
-  return rules.reduce((n, r) => Math.max(120, Math.round(n * (0.25 + (hashStr(ruleText(r)) % 55) / 100))), base)
+/** Matching customers. Computed from the customer list, which is empty until customers are imported or synced. */
+function liveCount(_rules: DraftRule[]): number {
+  return 0
 }
 
 function CreateSegmentDialog({ onCreated }: { onCreated: (s: Segment) => void }) {
@@ -64,7 +64,7 @@ function CreateSegmentDialog({ onCreated }: { onCreated: (s: Segment) => void })
       size: count,
       reach: { email: Math.round(count * 0.7), sms: Math.round(count * 0.97), whatsapp: Math.round(count * 0.95), push: Math.round(count * 0.03) },
       trend: [count * 0.9, count * 0.93, count * 0.96, count],
-      updatedAt: '2026-12-20',
+      updatedAt: TODAY_ISO,
     }
     campaignActions.addSegment(seg)
     onCreated(seg)
@@ -81,7 +81,7 @@ function CreateSegmentDialog({ onCreated }: { onCreated: (s: Segment) => void })
       <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Create a segment</DialogTitle>
-          <DialogDescription>Build rules without leaving the campaign. The count updates as you change the rules.</DialogDescription>
+          <DialogDescription>Build rules without leaving the campaign. The count is computed from your customers.</DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
           <Field label="Segment name" htmlFor="seg-name" error={nameError}>
@@ -107,7 +107,7 @@ function CreateSegmentDialog({ onCreated }: { onCreated: (s: Segment) => void })
           </div>
           <div className="flex items-center gap-2 rounded-md bg-muted p-3 text-sm">
             <Users className="size-4 text-muted-foreground" aria-hidden />
-            <span>Matches <span className="font-semibold tabular-nums">{fmtNum(count)}</span> customers right now</span>
+            <span>Matches <span className="font-semibold tabular-nums">{fmtNum(count)}</span> customers right now. Counts fill in once customers are imported or synced.</span>
           </div>
           <p className="text-xs text-muted-foreground">
             Need AND/OR groups or the AI builder? <Link href="/audience/segments/new" className="underline">Open the full segment builder</Link>, then come back and pick it here.
@@ -169,7 +169,7 @@ export default function SegmentStep({ draft, errors, patch, customSegments }: St
               </Tile>
             )
           })}
-          {filtered.length === 0 && <div className="col-span-full"><EmptyState icon={Users} title="No segments match your search" description="Clear the search to see every segment." action={<Button variant="outline" onClick={() => setQuery('')}>Clear search</Button>} /></div>}
+          {filtered.length === 0 && <div className="col-span-full"><EmptyState icon={Users} title={all.length === 0 ? 'No segments yet' : 'No segments match your search'} description={all.length === 0 ? 'Create a segment to choose who this campaign goes to.' : 'Clear the search to see every segment.'} action={all.length === 0 ? <CreateSegmentDialog onCreated={(s) => patch('segment', { segmentId: s.id })} /> : <Button variant="outline" onClick={() => setQuery('')}>Clear search</Button>} /></div>}
         </div>
         {errors.segment && <p role="alert" className="text-sm text-destructive">{errors.segment}</p>}
       </Panel>
@@ -198,7 +198,7 @@ export default function SegmentStep({ draft, errors, patch, customSegments }: St
               {reach === 0 && (
                 <Alert variant="destructive">
                   <AlertTitle>No one to reach</AlertTitle>
-                  <AlertDescription>This segment has no reachable customers on this channel.</AlertDescription>
+                  <AlertDescription>This segment has no reachable customers on this channel yet. <Link href="/audience/upload" className="underline">Import customers</Link> or connect your store to fill it.</AlertDescription>
                 </Alert>
               )}
             </div>

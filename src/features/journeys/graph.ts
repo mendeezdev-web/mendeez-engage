@@ -1,7 +1,6 @@
-import { templates as libraryTemplates } from '@/data/mock'
+import { templates as libraryTemplates } from '@/data/collections'
 import { blockMeta, CHANNELS } from './types'
 import type { BlockType, Cfg, FlowEdge, FlowGraph, FlowNode, Issue, NodeCounts } from './types'
-import { hashStr } from '@/lib/hash'
 import { channelMeta } from '@/components/app/channel'
 import type { Channel } from '@/data/types'
 
@@ -359,51 +358,13 @@ export function validateGraph(g: FlowGraph): Issue[] {
   return issues
 }
 
-/* ---------- deterministic live numbers ---------- */
+/* ---------- live per-block numbers ---------- */
 
-export const seeded = (seed: number) => () => {
-  seed = (seed + 0x6d2b79f5) | 0
-  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
-  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-}
+const ZERO_COUNTS: NodeCounts = { reached: 0, waiting: 0, moved: 0, sent: 0, delivered: 0, clicked: 0, converted: 0, dropped: 0 }
 
-const WAIT_FRACTION: Partial<Record<BlockType, number>> = { wait: 0.24, 'wait-event': 0.3, send: 0.02 }
-
-export function computeCounts(g: FlowGraph, entered: number, converted: number, ctr: number, key: string): Record<string, NodeCounts> {
-  const d = depths(g)
-  const order = [...g.nodes].sort((a, b) => (d.get(a.id) ?? 0) - (d.get(b.id) ?? 0))
-  const inflow = new Map<string, number>()
-  const result: Record<string, NodeCounts> = {}
-  const trigger = triggerOf(g)
-  if (trigger) inflow.set(trigger.id, entered)
-  for (const n of order) {
-    const reached = Math.round(inflow.get(n.id) ?? 0)
-    const r = seeded(hashStr(`${key}:${n.id}`))
-    const waiting = n.type === 'exit' ? 0 : Math.round(reached * (WAIT_FRACTION[n.type] ?? 0.01) * (0.8 + r() * 0.4))
-    const dropped = n.type === 'send' ? Math.round(reached * (0.015 + r() * 0.02)) : 0
-    const moved = n.type === 'exit' ? 0 : Math.max(0, reached - waiting - dropped)
-    const isSend = n.type === 'send'
-    const sent = isSend ? reached - dropped : 0
-    const delivered = isSend ? Math.round(sent * (0.95 + r() * 0.04)) : 0
-    const clicked = isSend ? Math.round(delivered * (ctr / 100) * (0.6 + r() * 0.8)) : 0
-    result[n.id] = { reached, waiting, moved, sent, delivered, clicked, converted: 0, dropped }
-    const outs = outputsOf(n)
-    outs.forEach((o, i) => {
-      let share = 1
-      if (n.type === 'condition' || n.type === 'wait-event') {
-        const yes = 0.35 + r() * 0.3
-        share = o.id === 'yes' ? yes : 1 - yes
-      } else if (n.type === 'ab-split') {
-        share = Number((n.config.variants as { pct: number }[])[i]?.pct ?? 0) / 100
-      }
-      const e = g.edges.find((x) => x.source === n.id && x.handle === o.id)
-      if (e) inflow.set(e.target, (inflow.get(e.target) ?? 0) + moved * share)
-    })
-  }
-  const totalClicks = Object.values(result).reduce((a, c) => a + c.clicked, 0) || 1
-  Object.values(result).forEach((c) => { c.converted = Math.round((c.clicked / totalClicks) * converted) })
-  return result
+/** Per-block counts. They come from journey events; none are recorded yet, so every block reads 0. */
+export function computeCounts(g: FlowGraph): Record<string, NodeCounts> {
+  return Object.fromEntries(g.nodes.map((n) => [n.id, { ...ZERO_COUNTS }]))
 }
 
 export const pct = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : 0)

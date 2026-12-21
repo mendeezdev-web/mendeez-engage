@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { ConnectShopify } from '../chrome'
 import { imageLibrary, productImages } from '../data'
 import { useEditorEnv } from './context'
 
@@ -44,7 +45,7 @@ export function ImagePicker({ value, onChange }: { value: string; onChange: (url
               <TabsList><TabsTrigger value="library">Library</TabsTrigger><TabsTrigger value="uploads">Uploads ({env.uploads.length})</TabsTrigger><TabsTrigger value="shopify">Shopify products</TabsTrigger></TabsList>
               <TabsContent value="library" className="max-h-80 overflow-y-auto pt-2">{grid(imageLibrary)}</TabsContent>
               <TabsContent value="uploads" className="max-h-80 overflow-y-auto pt-2">{env.uploads.length ? grid(env.uploads) : <p className="py-8 text-center text-sm text-muted-foreground">No uploads yet. Choose Upload to add one.</p>}</TabsContent>
-              <TabsContent value="shopify" className="max-h-80 overflow-y-auto pt-2">{grid(productImages)}</TabsContent>
+              <TabsContent value="shopify" className="max-h-80 overflow-y-auto pt-2">{productImages.length ? grid(productImages) : <ConnectShopify />}</TabsContent>
             </Tabs>
           </DialogContent>
         </Dialog>

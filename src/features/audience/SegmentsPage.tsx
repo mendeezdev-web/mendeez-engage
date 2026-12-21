@@ -18,7 +18,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { fmtNum } from '@/data/mock'
+import { fmtNum } from '@/lib/format'
 import type { Channel } from '@/data/types'
 import { fmtDate, POOL_SIZE } from './pool'
 import { ruleText } from './rules'
@@ -42,7 +42,7 @@ export default function SegmentsPage() {
     if (tab === 'custom' && def.prebuilt) return false
     return !q || def.name.toLowerCase().includes(q.toLowerCase()) || def.description.toLowerCase().includes(q.toLowerCase())
   })
-  const biggest = rows.reduce((m, r) => (r.stats.total > m.stats.total ? r : m), rows[0])
+  const biggest = rows.length ? rows.reduce((m, r) => (r.stats.total > m.stats.total ? r : m), rows[0]) : null
   const custom = defs.filter((d) => !d.prebuilt).length
   const resolve = nameOf(defs)
   const usedBy = toDelete ? defs.filter((d) => d.id !== toDelete.id && d.rules.some((r) => r.type === 'segment' && r.segmentId === toDelete.id)) : []
@@ -58,9 +58,13 @@ export default function SegmentsPage() {
       <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Segments" value={defs.length} hint={`${defs.length - custom} ready-made, ${custom} custom`} />
         <StatCard label="Customer profiles" value={fmtNum(POOL_SIZE)} hint="One profile per customer" />
-        <StatCard label="Largest segment" value={fmtNum(biggest.stats.total)} hint={biggest.def.name} />
-        <StatCard label="Reachable on WhatsApp (largest)" value={fmtNum(biggest.stats.reach.whatsapp)} hint="Opted-in customers only" />
+        <StatCard label="Largest segment" value={biggest && biggest.stats.total > 0 ? fmtNum(biggest.stats.total) : '–'} hint={biggest && biggest.stats.total > 0 ? biggest.def.name : 'No customers match yet'} />
+        <StatCard label="Reachable on WhatsApp (largest)" value={biggest && biggest.stats.total > 0 ? fmtNum(biggest.stats.reach.whatsapp) : '–'} hint="Opted-in customers only" />
       </div>
+
+      {POOL_SIZE === 0 && (
+        <p className="mb-4 text-sm text-muted-foreground">No customers yet, so every segment is empty. <Link className="underline" href="/audience/upload">Import a CSV</Link> or <Link className="underline" href="/settings/store">connect Shopify</Link>.</p>
+      )}
 
       <SectionCard flush>
         <div className="px-4">
@@ -96,8 +100,8 @@ export default function SegmentsPage() {
                   : <EmptyState icon={Users} title="No segments match" description="No segment matches this search or tab." action={<Button variant="outline" onClick={() => { setQ(''); setTab('all') }}>Clear search</Button>} />}</TableCell></TableRow>
               )}
               {filtered.map(({ def, stats }) => {
-                const first = stats.trend[0] || 1
-                const change = Math.round(((stats.total - first) / first) * 100)
+                const hasTrend = stats.trend.length > 1 && stats.trend[0] > 0
+                const change = hasTrend ? Math.round(((stats.total - stats.trend[0]) / stats.trend[0]) * 100) : 0
                 return (
                   <TableRow key={def.id}>
                     <TableCell className="max-w-xs whitespace-normal">
@@ -109,9 +113,11 @@ export default function SegmentsPage() {
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="font-medium tabular-nums">{fmtNum(stats.total)}</div>
-                      <div className={`text-xs tabular-nums ${change >= 0 ? 'text-muted-foreground' : 'text-destructive'}`}>
-                        <span aria-hidden>{change >= 0 ? '▲' : '▼'}</span> <span className="sr-only">{change >= 0 ? 'Up ' : 'Down '}</span>{Math.abs(change)}% in 6 months
-                      </div>
+                      {hasTrend && (
+                        <div className={`text-xs tabular-nums ${change >= 0 ? 'text-muted-foreground' : 'text-destructive'}`}>
+                          <span aria-hidden>{change >= 0 ? '▲' : '▼'}</span> <span className="sr-only">{change >= 0 ? 'Up ' : 'Down '}</span>{Math.abs(change)}% in 6 months
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell>
                       <dl className="grid grid-cols-[auto_auto] justify-start gap-x-3 gap-y-0.5 text-xs">
@@ -120,7 +126,7 @@ export default function SegmentsPage() {
                         ))}
                       </dl>
                     </TableCell>
-                    <TableCell><Sparkline data={stats.trend} ariaLabel={`${def.name} size over the last six months`} /></TableCell>
+                    <TableCell>{stats.trend.length > 1 ? <Sparkline data={stats.trend} ariaLabel={`${def.name} size over the last six months`} /> : <span className="text-muted-foreground">–</span>}</TableCell>
                     <TableCell className="text-muted-foreground tabular-nums">{fmtDate(def.updatedAt)}</TableCell>
                     <TableCell>
                       <DropdownMenu>

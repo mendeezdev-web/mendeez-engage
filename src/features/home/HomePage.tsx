@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { ChannelPicker } from '@/components/app/channel-picker'
 import { EmptyState } from '@/components/app/empty-state'
@@ -9,21 +9,20 @@ import { PageHeader } from '@/components/app/page-header'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { fmtNum } from '@/data/mock'
+import { fmtNum } from '@/lib/format'
 import { PanelBoundary } from '@/features/reports/shared'
 import { AssistantDialog } from './AssistantDialog'
 import { ComingUp } from './ComingUp'
-import { buyerFilters, buyerTargets, type BuyerTarget } from './data'
+import { buyerTargets, type BuyerTarget } from './data'
 import { FindBuyersDialog } from './FindBuyersDialog'
 import { ReachShortcuts } from './ReachShortcuts'
 import { textProps } from './urdu'
 
 const examples = [
-  { launch: 'Launch our new winter kurta collection with 15% off for 5 days', audience: 'Women who bought kurtas or shawls before' },
+  { launch: 'Launch our new collection with an introductory offer', audience: 'Customers who bought from a similar collection before' },
   { launch: 'Win back customers with a free-delivery offer', audience: 'Customers who stopped ordering in the last 3 months' },
-  { launch: 'Early access to White Friday sale', audience: 'Our top spenders' },
+  { launch: 'Early access to our next sale', audience: 'Our top spenders' },
 ]
 
 export default function HomePage() {
@@ -31,7 +30,6 @@ export default function HomePage() {
   const [audience, setAudience] = useState('')
   const [open, setOpen] = useState(false)
   const [error, setError] = useState('')
-  const [filter, setFilter] = useState('all')
   const [target, setTarget] = useState<BuyerTarget | null>(null)
 
   const start = () => {
@@ -40,8 +38,7 @@ export default function HomePage() {
     setOpen(true)
   }
 
-  const kinds = buyerFilters.find((f) => f.value === filter)?.kinds ?? []
-  const shownTargets = kinds.length ? buyerTargets.filter((t) => kinds.includes(t.kind)) : buyerTargets
+  const shownTargets = useMemo(() => buyerTargets(), [])
 
   return (
     <div className="space-y-6">
@@ -51,10 +48,10 @@ export default function HomePage() {
         <CardContent className="space-y-4">
           <div className="grid gap-4 lg:grid-cols-2">
             <Field label="What are we launching?" error={error}>
-              <Textarea rows={3} value={launch} onChange={(e) => { setLaunch(e.target.value); setError('') }} placeholder="e.g. Our new winter kurta collection with 15% off for 5 days" aria-invalid={!!error} {...textProps(launch)} />
+              <Textarea rows={3} value={launch} onChange={(e) => { setLaunch(e.target.value); setError('') }} placeholder="e.g. Our new collection with an introductory offer for 5 days" aria-invalid={!!error} {...textProps(launch)} />
             </Field>
             <Field label="Who should we reach?">
-              <Textarea rows={3} value={audience} onChange={(e) => setAudience(e.target.value)} placeholder="Describe the customers, e.g. women who bought kurtas in the last 6 months" {...textProps(audience)} />
+              <Textarea rows={3} value={audience} onChange={(e) => setAudience(e.target.value)} placeholder="Describe the customers, e.g. customers who ordered in the last 6 months" {...textProps(audience)} />
             </Field>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -82,14 +79,9 @@ export default function HomePage() {
             <h2 id="find-buyers">Find buyers for</h2>
             <p className="mt-1 text-sm text-muted-foreground">Pick something from Shopify and we find the customers most likely to buy it.</p>
           </div>
-          <Tabs value={filter} onValueChange={setFilter}>
-            <TabsList aria-label="Filter by what is new">
-              {buyerFilters.map((f) => <TabsTrigger key={f.value} value={f.value}>{f.label}</TabsTrigger>)}
-            </TabsList>
-          </Tabs>
         </div>
         {shownTargets.length === 0 ? (
-          <Card><EmptyState title="Nothing to promote here" description="New products, collections and discounts from Shopify appear here." action={<Button variant="outline" onClick={() => setFilter('all')}>Show all</Button>} /></Card>
+          <Card><EmptyState title="Connect Shopify to find buyers for new products" description="Your products appear here, and we find the customers most likely to buy each one." action={<Button variant="outline" nativeButton={false} render={<Link href="/settings/store" />}>Connect Shopify</Button>} /></Card>
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {shownTargets.map((t) => (

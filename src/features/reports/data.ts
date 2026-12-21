@@ -1,5 +1,7 @@
-// Deterministic mock analytics data for the Reports area. "Today" in the app is 2026-12-20.
-import { MESSAGE_COST } from '@/data/rates'
+// Report computations. Every figure is derived from the data collections (campaigns, journeys, customers,
+// the event log). While those are empty, every function returns zeros or empty lists and the pages show
+// "No data yet" states. "Today" in the app is 2026-12-20.
+import { campaigns, customers, segments } from '@/data/collections'
 import type { Channel, Lifecycle } from '@/data/types'
 import { TODAY } from '@/lib/dates'
 import { channelMeta } from '@/components/app/channel'
@@ -12,56 +14,52 @@ export function fmtDay(ms: number) {
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`
 }
 
-/** Pseudo-random in [0,1) that is stable between server and client renders. */
-export function noise(k: number, seed = 1) {
-  const x = Math.sin(k * 12.9898 + seed * 78.233) * 43758.5453
-  return x - Math.floor(x)
-}
-
-export function hashStr(s: string) {
-  let h = 0
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 100003
-  return h
+/** Parses an ISO date or date-time. Returns NaN for anything unparseable. */
+export function parseTime(iso: string | undefined) {
+  return iso ? Date.parse(iso) : NaN
 }
 
 export interface Bucket {
   i: number
   label: string
-  k: number // approximate day index in the year
-  width: number // days covered by this bucket
+  from: number // inclusive, ms
+  to: number // exclusive, ms
 }
 
-/** Daily buckets for ranges up to a month, weekly after that. */
-/** `endAgo` shifts the window back from today (custom date ranges). */
+/** Daily buckets for ranges up to a month, weekly after that. `endAgo` shifts the window back from today. */
 export function buckets(days: number, endAgo = 0): Bucket[] {
   const step = days > 31 ? 7 : 1
-  const n = Math.ceil(days / step)
+  const n = Math.max(1, Math.ceil(days / step))
   return Array.from({ length: n }, (_, i) => {
     const endOff = (n - 1 - i) * step + endAgo
-    return { i, label: fmtDay(TODAY - endOff * DAY), k: 354 - endOff - (step - 1) / 2, width: step }
+    const to = TODAY - endOff * DAY + DAY
+    const from = to - step * DAY
+    return { i, label: fmtDay(from + (step - 1) * DAY), from, to }
   })
 }
 
+const bucketOf = (bs: Bucket[], t: number) => (Number.isFinite(t) ? bs.find((b) => t >= b.from && t < b.to) : undefined)
+
 export const channelList: Channel[] = ['whatsapp', 'sms', 'email', 'push', 'popup']
 
-// ---------- Channel stats (30 day base) ----------
-interface ChannelBase {
-  sent: number
-  delivered: number // % of sent
-  opened: number // % of delivered (read / open)
-  clicked: number // % of delivered
-  convRate: number // % of clicked
-  aov: number
-  costPerMsg: number
-}
-const channelBase: Record<Channel, ChannelBase> = {
-  whatsapp: { sent: 168_000, delivered: 96.2, opened: 74.5, clicked: 23.4, convRate: 8.1, aov: 7_400, costPerMsg: MESSAGE_COST.whatsappMarketing },
-  sms: { sent: 212_000, delivered: 97.1, opened: 0, clicked: 10.2, convRate: 6.4, aov: 6_900, costPerMsg: MESSAGE_COST.smsPart },
-  email: { sent: 301_000, delivered: 98.4, opened: 31.2, clicked: 3.9, convRate: 7.3, aov: 8_100, costPerMsg: MESSAGE_COST.email },
-  push: { sent: 41_000, delivered: 88.0, opened: 11.6, clicked: 5.2, convRate: 6.0, aov: 5_900, costPerMsg: 0 },
-  popup: { sent: 520_000, delivered: 100, opened: 100, clicked: 11.7, convRate: 24.3, aov: 6_100, costPerMsg: 0 },
+/** Start (inclusive) and end (exclusive) of a report range in ms. */
+export function rangeWindow(days: number, endAgo = 0) {
+  const to = TODAY - endAgo * DAY + DAY
+  return { from: to - days * DAY, to }
 }
 
+const campaignTime = (c: { sendAt?: string; createdAt: string }) => parseTime(c.sendAt ?? c.createdAt)
+
+/** Campaigns sent or created inside the range. */
+export function campaignsInRange(days: number, endAgo = 0) {
+  const w = rangeWindow(days, endAgo)
+  return campaigns.filter((c) => {
+    const t = campaignTime(c)
+    return t >= w.from && t < w.to
+  })
+}
+
+// ---------- Channel stats ----------
 export interface ChannelRow {
   channel: Channel
   sent: number
@@ -74,18 +72,14 @@ export interface ChannelRow {
   roas: number
 }
 
-export function channelStats(days: number): ChannelRow[] {
-  const f = days / 30
-  return channelList.map((c) => {
-    const b = channelBase[c]
-    const sent = Math.round(b.sent * f)
-    const delivered = Math.round((sent * b.delivered) / 100)
-    const opened = Math.round((delivered * b.opened) / 100)
-    const clicked = Math.round((delivered * b.clicked) / 100)
-    const converted = Math.round((clicked * b.convRate) / 100)
-    const revenue = converted * b.aov
-    const cost = Math.round(sent * b.costPerMsg)
-    return { channel: c, sent, delivered, opened, clicked, converted, revenue, cost, roas: cost > 0 ? revenue / cost : 0 }
+export function channelStats(days: number, endAgo = 0): ChannelRow[] {
+  const inRange = campaignsInRange(days, endAgo)
+  return channelList.map((channel) => {
+    const rows = inRange.filter((c) => c.channel === channel)
+    const sum = (k: 'sent' | 'delivered' | 'opened' | 'clicked' | 'conversions' | 'revenue' | 'cost') => rows.reduce((s, c) => s + (c[k] || 0), 0)
+    const revenue = sum('revenue')
+    const cost = sum('cost')
+    return { channel, sent: sum('sent'), delivered: sum('delivered'), opened: sum('opened'), clicked: sum('clicked'), converted: sum('conversions'), revenue, cost, roas: cost > 0 ? revenue / cost : 0 }
   })
 }
 
@@ -99,54 +93,41 @@ export interface DailyChannelPoint {
 }
 export type ChannelMetric = 'sent' | 'delivered' | 'opened' | 'clicked' | 'converted' | 'revenue'
 
+const metricKey: Record<ChannelMetric, 'sent' | 'delivered' | 'opened' | 'clicked' | 'conversions' | 'revenue'> = { sent: 'sent', delivered: 'delivered', opened: 'opened', clicked: 'clicked', converted: 'conversions', revenue: 'revenue' }
+
 export function channelTrend(days: number, metric: ChannelMetric, endAgo = 0): DailyChannelPoint[] {
-  const per30 = channelStats(30)
   const bs = buckets(days, endAgo)
-  return bs.map((b) => {
-    const p: DailyChannelPoint = { label: b.label, whatsapp: 0, sms: 0, email: 0, push: 0, popup: 0 }
-    per30.forEach((row, idx) => {
-      const wave = 1 + 0.18 * Math.sin(b.k / 3 + idx) + 0.12 * (noise(b.k, idx + 3) - 0.5)
-      p[row.channel] = Math.round((row[metric] / 30) * b.width * wave)
-    })
-    return p
-  })
+  const out: DailyChannelPoint[] = bs.map((b) => ({ label: b.label, whatsapp: 0, sms: 0, email: 0, push: 0, popup: 0 }))
+  for (const c of campaigns) {
+    const b = bucketOf(bs, campaignTime(c))
+    if (b) out[b.i][c.channel] += c[metricKey[metric]] || 0
+  }
+  return out
+}
+
+/** True when any numeric field other than the label is non-zero. */
+export function hasValues(rows: object[]) {
+  return rows.some((r) => Object.entries(r).some(([k, v]) => k !== 'label' && typeof v === 'number' && v !== 0))
 }
 
 // ---------- Dashboard ----------
 export interface RevenuePoint {
   label: string
   platform: number
-  other: number
-  share: number
   conversions: number
 }
 
-function platformRevenueAt(k: number) {
-  return 390_000 + 55_000 * Math.sin(k / 3.1) + 1_200 * (k - 300) + 40_000 * (noise(k, 1) - 0.5)
-}
-
 export function revenueSeries(days: number, endAgo = 0): RevenuePoint[] {
-  return buckets(days, endAgo).map((b) => {
-    const platform = Math.round(platformRevenueAt(b.k) * b.width)
-    const shareP = 0.31 + 0.04 * Math.sin(b.k / 21) + 0.02 * (noise(b.k, 5) - 0.5)
-    const total = Math.round(platform / shareP)
-    return {
-      label: b.label,
-      platform,
-      other: total - platform,
-      share: Math.round(shareP * 1000) / 10,
-      conversions: Math.round((platform / 3_250) * (0.95 + 0.1 * noise(b.k, 9))),
+  const bs = buckets(days, endAgo)
+  const out: RevenuePoint[] = bs.map((b) => ({ label: b.label, platform: 0, conversions: 0 }))
+  for (const c of campaigns) {
+    const b = bucketOf(bs, campaignTime(c))
+    if (b) {
+      out[b.i].platform += c.revenue || 0
+      out[b.i].conversions += c.conversions || 0
     }
-  })
-}
-
-export function monthlyRevenueShare() {
-  const months = ['Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-  return months.map((m, i) => {
-    const platform = Math.round(10_400_000 + i * 780_000 + 600_000 * noise(i, 4) + (m === 'Nov' ? 3_200_000 : 0))
-    const share = 27 + i * 1.3 + (m === 'Nov' ? 3 : 0)
-    return { label: m, platform, other: Math.round(platform / (share / 100)) - platform, share: Math.round(share * 10) / 10 }
-  })
+  }
+  return out
 }
 
 export const lifecycleKeys: { key: Lifecycle; label: string }[] = [
@@ -156,117 +137,113 @@ export const lifecycleKeys: { key: Lifecycle; label: string }[] = [
   { key: 'lapsed', label: 'Lapsed' },
 ]
 
-export function lifecycleSeries(days: number, endAgo = 0) {
-  const bs = buckets(days, endAgo)
-  return bs.map((b) => {
-    const g = b.k - 300
-    return {
-      label: b.label,
-      new: Math.round(1_900 + g * 8 + 160 * Math.sin(b.k / 4) + 80 * noise(b.k, 11)),
-      active: Math.round(21_000 + g * 55 + 300 * Math.sin(b.k / 6)),
-      'at-risk': Math.round(6_000 + g * 7 + 90 * noise(b.k, 12)),
-      lapsed: Math.round(13_000 + g * 22 + 110 * noise(b.k, 13)),
-    }
-  })
+/** Current number of customers in each lifecycle stage. */
+export function lifecycleCounts() {
+  return lifecycleKeys.map((k) => ({ key: k.key, label: k.label, count: customers.filter((c) => c.lifecycle === k.key).length }))
 }
 
 export function audienceGrowth(days: number, endAgo = 0) {
-  let total = 61_200 - (days / 30) * 1_900
-  return buckets(days, endAgo).map((b) => {
-    const added = Math.round((60 + 12 * Math.sin(b.k / 5) + 14 * noise(b.k, 21)) * b.width)
-    total += added
-    return { label: b.label, added, total: Math.round(total) }
-  })
+  const bs = buckets(days, endAgo)
+  const times = customers.map((c) => parseTime(c.signupDate)).filter(Number.isFinite)
+  return bs.map((b) => ({
+    label: b.label,
+    added: times.filter((t) => t >= b.from && t < b.to).length,
+    total: times.filter((t) => t < b.to).length,
+  }))
 }
 
-export function optStats(days: number) {
-  const f = days / 30
-  const base: Record<Exclude<Channel, 'popup'>, { base: number; ins: number; outs: number; total: number }> = {
-    whatsapp: { base: 58_400, ins: 3_120, outs: 210, total: 71_500 },
-    sms: { base: 61_200, ins: 2_870, outs: 540, total: 71_500 },
-    email: { base: 29_800, ins: 4_210, outs: 690, total: 71_500 },
-    push: { base: 3_900, ins: 610, outs: 140, total: 71_500 },
-  }
-  return (Object.keys(base) as (keyof typeof base)[]).map((c) => {
-    const x = base[c]
+export function optStats(days: number, endAgo = 0) {
+  const w = rangeWindow(days, endAgo)
+  return (['whatsapp', 'sms', 'email', 'push'] as const).map((c) => {
+    const optedIn = customers.filter((x) => x.consent[c]?.optedIn)
+    const recent = optedIn.filter((x) => {
+      const t = parseTime(x.consent[c].date)
+      return t >= w.from && t < w.to
+    })
     return {
       channel: c,
       label: channelMeta[c].label,
-      optedIn: x.base,
-      optIns: Math.round(x.ins * f),
-      optOuts: Math.round(x.outs * f),
-      optInRate: Math.round((x.base / x.total) * 1000) / 10,
+      optedIn: optedIn.length,
+      optIns: recent.length,
+      optOuts: customers.filter((x) => {
+        const k = x.consent[c]
+        const t = parseTime(k?.date)
+        return k && !k.optedIn && t >= w.from && t < w.to
+      }).length,
+      optInRate: customers.length > 0 ? (optedIn.length / customers.length) * 100 : 0,
     }
   })
 }
 
-export function codStats(days: number) {
-  const orders = Math.round(6_200 * (days / 30))
-  const parts = [
-    { key: 'confirmed', label: 'Confirmed', pct: 0.612 },
-    { key: 'cancelled', label: 'Cancelled', pct: 0.088 },
-    { key: 'changed', label: 'Changed', pct: 0.057 },
-    { key: 'unconfirmed', label: 'Unconfirmed', pct: 0.243 },
-  ]
-  return {
-    orders,
-    parts: parts.map((p) => ({ ...p, count: Math.round(orders * p.pct), pct: p.pct * 100 })),
-    returnConfirmed: 6.8,
-    returnUnconfirmed: 27.4,
-    prepaidSkipped: Math.round(2_900 * (days / 30)),
-  }
+/** Cash on delivery history from customer records. */
+export function codStats() {
+  const orders = customers.reduce((s, c) => s + c.codOrders, 0)
+  const refused = customers.reduce((s, c) => s + c.codRefused, 0)
+  return { orders, refused, accepted: Math.max(0, orders - refused), customers: customers.filter((c) => c.codOrders > 0).length }
 }
 
 // ---------- Events ----------
-export const propertyValues: Record<string, [string, number][]> = {
-  url: [['/collections/winter', 31], ['/products/winter-embroidered-kurta', 22], ['/', 19], ['/collections/essentials', 16], ['/cart', 12]],
-  page_type: [['Product', 34], ['Collection', 26], ['Home', 19], ['Cart', 12], ['Blog', 9]],
-  traffic_source: [['Direct', 29], ['Instagram', 24], ['WhatsApp campaign', 17], ['Google', 16], ['Email', 9], ['Facebook', 5]],
-  device: [['Mobile', 74], ['Desktop', 21], ['Tablet', 5]],
-  product: [['Winter Embroidered Kurta', 31], ['Wool Blend Shawl', 24], ['Slim Fit Trousers', 22], ['Classic Oxford Shirt', 14], ['Cotton Dupatta', 9]],
-  variant: [['M', 34], ['L', 29], ['S', 18], ['XL', 12], ['XS', 7]],
-  category: [['Kurta', 36], ['Shawls', 21], ['Trousers', 19], ['Shirts', 16], ['Accessories', 8]],
-  collection: [['Winter 2026', 52], ['Essentials', 31], ['White Friday', 17]],
-  price: [['Under Rs 3,000', 18], ['Rs 3,000 - 5,000', 47], ['Rs 5,000 - 8,000', 26], ['Over Rs 8,000', 9]],
-  search_term: [['kurta', 26], ['shawl', 17], ['winter', 15], ['trouser', 12], ['gift', 8]],
-  results: [['0 results', 7], ['1 - 10', 41], ['11 - 50', 52]],
-  quantity: [['1', 71], ['2', 21], ['3+', 8]],
-  cart_total: [['Under Rs 5,000', 38], ['Rs 5,000 - 10,000', 44], ['Over Rs 10,000', 18]],
-  items: [['1 item', 52], ['2 items', 31], ['3+ items', 17]],
-  order_id: [['Web orders', 61], ['App/Chat orders', 25], ['Outlet orders', 14]],
-  categories: [['Kurta', 38], ['Shawls', 22], ['Trousers', 22], ['Shirts', 18]],
-  total: [['Under Rs 5,000', 31], ['Rs 5,000 - 10,000', 46], ['Over Rs 10,000', 23]],
-  discount: [['No discount', 54], ['Sale price', 31], ['Voucher code', 15]],
-  payment_method: [['COD', 68], ['Card', 21], ['Wallet', 11]],
-  city: [['Lahore', 29], ['Karachi', 27], ['Islamabad', 14], ['Faisalabad', 9], ['Other', 21]],
-  stage: [['Approved', 24], ['Booked', 22], ['Dispatched', 21], ['Delivered', 26], ['Returned', 7]],
-  source: [['Pop-up', 41], ['Checkout', 33], ['Footer form', 17], ['WhatsApp', 9]],
-  channel: [['WhatsApp', 40], ['SMS', 30], ['Email', 24], ['Push', 6]],
-  campaign_id: [['Winter Kurta Launch', 44], ['Weekly Bestsellers', 33], ['New Customer Pop-up', 23]],
+/** An event received from the website, Shopify, OMS or messaging. Empty until the event stream is connected. */
+export interface LoggedEvent {
+  name: string
+  at: string // ISO
+  customerId?: string
+  props: Record<string, string>
+}
+export const eventLog: LoggedEvent[] = []
+
+export interface EventFilter {
+  name: string
+  segmentId: string // 'all' or a segment id
+  propKey?: string
+  propVal?: string
 }
 
-export function eventSeries(base30: number, days: number, factor: number, seed: number, endAgo = 0) {
-  return buckets(days, endAgo).map((b) => {
-    const wave = 1 + 0.16 * Math.sin(b.k / 3 + seed) + 0.1 * (noise(b.k, seed) - 0.5) + (b.k - 340) * 0.0035
-    return { label: b.label, count: Math.round((base30 / 30) * b.width * factor * wave) }
+/** Events that match a name, segment and property filter. */
+export function filterEvents(f: EventFilter): LoggedEvent[] {
+  const members = f.segmentId === 'all' ? null : new Set(customers.filter((c) => c.segments.includes(f.segmentId)).map((c) => c.id))
+  return eventLog.filter((e) => {
+    if (e.name !== f.name) return false
+    if (members && (!e.customerId || !members.has(e.customerId))) return false
+    if (f.propKey && f.propVal && e.props[f.propKey] !== f.propVal) return false
+    return true
   })
 }
 
+export function eventSeries(events: LoggedEvent[], days: number, measure: 'total' | 'unique', endAgo = 0) {
+  const bs = buckets(days, endAgo)
+  const seen: Set<string>[] = bs.map(() => new Set())
+  const counts = bs.map(() => 0)
+  events.forEach((e, idx) => {
+    const b = bucketOf(bs, parseTime(e.at))
+    if (!b) return
+    if (measure === 'total') counts[b.i]++
+    else seen[b.i].add(e.customerId ?? `anon-${idx}`)
+  })
+  return bs.map((b) => ({ label: b.label, count: measure === 'total' ? counts[b.i] : seen[b.i].size }))
+}
+
+/** Value counts of one property across events, largest first. */
+export function propertyBreakdown(events: LoggedEvent[], key: string) {
+  const m = new Map<string, number>()
+  for (const e of events) {
+    const v = e.props[key]
+    if (v !== undefined) m.set(v, (m.get(v) ?? 0) + 1)
+  }
+  const total = [...m.values()].reduce((s, n) => s + n, 0)
+  return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([value, count]) => ({ value, count, share: total > 0 ? Math.round((count / total) * 1000) / 10 : 0 }))
+}
+
+/** Distinct values seen for a property, for the property value filter. */
+export function propertyValuesSeen(name: string, key: string) {
+  return [...new Set(eventLog.filter((e) => e.name === name && e.props[key] !== undefined).map((e) => e.props[key]))].sort()
+}
+
 // ---------- Funnels ----------
-export const segmentFactors: { id: string; name: string; factor: number }[] = [
-  { id: 'all', name: 'All customers', factor: 1 },
-  { id: 's1', name: 'New customers', factor: 0.14 },
-  { id: 's2', name: 'Repeat buyers', factor: 0.31 },
-  { id: 's3', name: 'VIP', factor: 0.12 },
-  { id: 's4', name: 'At risk', factor: 0.1 },
-  { id: 's5', name: 'Lapsed', factor: 0.16 },
-  { id: 's6', name: 'Cart abandoners', factor: 0.06 },
-  { id: 's7', name: 'High COD risk', factor: 0.04 },
-  { id: 's9', name: 'Never bought', factor: 0.19 },
-  { id: 's10', name: '60+ days no order', factor: 0.3 },
-]
+export const segmentOptions: { id: string; name: string }[] = [{ id: 'all', name: 'All customers' }, ...segments.map((s) => ({ id: s.id, name: s.name }))]
 
 export function formatDuration(mins: number) {
+  if (!Number.isFinite(mins)) return '\u2013'
   if (mins < 1) return '< 1 min'
   if (mins < 60) return `${Math.round(mins)} min`
   if (mins < 1440) return `${Math.floor(mins / 60)} h ${Math.round(mins % 60)} min`
@@ -283,32 +260,55 @@ export interface FunnelStep {
   medianMins: number
 }
 
-export function computeFunnel(steps: string[], counts30: Record<string, number>, segFactor: number, segKey: string, days: number, seed = 0): FunnelStep[] {
-  const f = (days / 30) * segFactor
-  const out: FunnelStep[] = []
-  let prev = 0
-  steps.forEach((e, i) => {
-    let count: number
-    if (i === 0) {
-      count = Math.round((counts30[e] ?? 10_000) * f * 0.31) // unique users
-    } else {
-      const ratio = (counts30[e] ?? 5_000) / (counts30[steps[i - 1]] ?? 5_000)
-      let rate = ratio < 1 ? Math.min(0.9, ratio * 1.1) : 0.32 + 0.2 * noise(hashStr(e + steps[i - 1]), 2)
-      const m = segKey === 'all' ? 1 : 0.78 + 0.5 * noise(hashStr(segKey + e), 3)
-      rate = Math.min(0.97, Math.max(0.01, rate * m * (1 + seed * 0.03)))
-      count = Math.round(prev * rate)
+const median = (xs: number[]) => {
+  if (xs.length === 0) return 0
+  const s = [...xs].sort((a, b) => a - b)
+  const m = Math.floor(s.length / 2)
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2
+}
+
+/**
+ * Customers who did each step in order. Step 1 must fall in [from, to); later steps must follow the previous
+ * step and happen within `windowDays` of step 1. Only events tied to a customer are counted.
+ */
+export function computeFunnel(steps: string[], segmentId: string, from: number, to: number, windowDays: number): FunnelStep[] {
+  const members = segmentId === 'all' ? null : new Set(customers.filter((c) => c.segments.includes(segmentId)).map((c) => c.id))
+  const byCustomer = new Map<string, { name: string; t: number }[]>()
+  for (const e of eventLog) {
+    if (!e.customerId || (members && !members.has(e.customerId))) continue
+    const t = parseTime(e.at)
+    if (!Number.isFinite(t)) continue
+    const list = byCustomer.get(e.customerId) ?? []
+    list.push({ name: e.name, t })
+    byCustomer.set(e.customerId, list)
+  }
+  const counts = steps.map(() => 0)
+  const gaps: number[][] = steps.map(() => [])
+  for (const list of byCustomer.values()) {
+    list.sort((a, b) => a.t - b.t)
+    const start = list.find((x) => x.name === steps[0] && x.t >= from && x.t < to)
+    if (!start) continue
+    counts[0]++
+    let last = start.t
+    for (let i = 1; i < steps.length; i++) {
+      const next = list.find((x) => x.name === steps[i] && x.t >= last && x.t <= start.t + windowDays * DAY)
+      if (!next) break
+      counts[i]++
+      gaps[i].push((next.t - last) / 60_000)
+      last = next.t
     }
-    const first = out[0]?.count ?? count
-    out.push({
-      event: e,
+  }
+  return steps.map((event, i) => {
+    const count = counts[i]
+    const prev = i === 0 ? count : counts[i - 1]
+    return {
+      event,
       count,
-      pctOfFirst: first > 0 ? (count / first) * 100 : 0,
+      pctOfFirst: counts[0] > 0 ? (count / counts[0]) * 100 : 0,
       pctOfPrev: i === 0 ? 100 : prev > 0 ? (count / prev) * 100 : 0,
       dropped: i === 0 ? 0 : prev - count,
       dropPct: i === 0 ? 0 : prev > 0 ? ((prev - count) / prev) * 100 : 0,
-      medianMins: i === 0 ? 0 : 3 + noise(hashStr(e), 7) * 90 * i,
-    })
-    prev = count
+      medianMins: median(gaps[i]),
+    }
   })
-  return out
 }

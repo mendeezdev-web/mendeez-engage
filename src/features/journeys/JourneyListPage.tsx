@@ -20,7 +20,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { fmtNum, fmtRs } from '@/data/mock'
+import { fmtNum, fmtPct, fmtRs } from '@/lib/format'
 import { AiDialog, TemplateDialog } from './CreateDialogs'
 import { entryTypeLabel, fmtDate, fmtDateTime, nextRunOf } from './format'
 import { deleteJourney, discardDraftChanges, duplicateJourney, toggleJourneyPause, useJourneyRecords } from './store'
@@ -54,6 +54,7 @@ export default function JourneyListPage() {
     if (q && !`${j.name} ${j.trigger} ${j.createdBy}`.toLowerCase().includes(q.toLowerCase())) return false
     if (range?.from) {
       const start = parseISO(j.start)
+      if (Number.isNaN(start.getTime())) return false
       if (!isWithinInterval(start, { start: startOfDay(range.from), end: endOfDay(range.to ?? range.from) })) return false
     }
     return true
@@ -146,8 +147,8 @@ export default function JourneyListPage() {
                   <TableCell className="text-right tabular-nums">{hasData ? fmtNum(j.entered) : '—'}</TableCell>
                   <TableCell className="text-right tabular-nums">{hasData ? fmtNum(j.converted) : '—'}</TableCell>
                   <TableCell className="text-right tabular-nums">{hasData ? fmtRs(j.revenue) : '—'}</TableCell>
-                  <TableCell className="text-right tabular-nums">{hasData ? `${j.ctr}%` : '—'}</TableCell>
-                  <TableCell className="text-right tabular-nums">{hasData ? `${j.cvr}%` : '—'}</TableCell>
+                  <TableCell className="text-right tabular-nums">{'–'}</TableCell>
+                  <TableCell className="text-right tabular-nums">{hasData ? fmtPct(j.converted, j.entered) : '—'}</TableCell>
                   <TableCell>
                     <DropdownMenu>
                       <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`Actions for ${j.name}`} />}><MoreVertical className="size-4" aria-hidden /></DropdownMenuTrigger>
@@ -179,7 +180,7 @@ export default function JourneyListPage() {
               <TableRow className="hover:bg-transparent">
                 <TableCell colSpan={10}>
                   {all.length === 0
-                    ? <EmptyState icon={Workflow} title="No journeys yet" description="A journey sends messages automatically after something a customer does." action={<Button nativeButton={false} render={<Link href="/journeys/new" />}><Plus className="size-4" /> Create journey</Button>} />
+                    ? <EmptyState icon={Workflow} title="No journeys yet" description="Start from one of the ready-made flow templates, or build your own." action={<Button onClick={() => setTemplateOpen(true)}><FilePlus2 className="size-4" /> Create from template</Button>} />
                     : <EmptyState icon={Workflow} title="No journeys match these filters" description="Nothing fits the current tab, search or date range." action={<Button variant="outline" onClick={() => { setTab('all'); setQ(''); setRange(undefined) }}>Clear filters</Button>} />}
                 </TableCell>
               </TableRow>

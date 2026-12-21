@@ -16,9 +16,8 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Separator } from '@/components/ui/separator'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { templates } from '@/data/mock'
-import { DraftWarning, EditorSkeleton, SaveStatus } from './chrome'
-import { defaultTestList, extraTemplates, folders } from './data'
+import { DraftWarning, EditorSkeleton, SaveStatus, TemplateGate } from './chrome'
+import { defaultTestList, folders, starterTemplates } from './data'
 import { useDraft, useHistory } from './history'
 import { uid, stripHtml } from './merge'
 import { upsertUserTemplate } from './store'
@@ -39,13 +38,13 @@ const LS = (k: string) => `engage:${k}`
 
 export default function EmailDesignerPage() {
   const { id } = useParams<{ id: string }>()
-  return <Designer key={id} id={id} />
+  return <TemplateGate id={id}><Designer key={id} id={id} /></TemplateGate>
 }
 
 function Designer({ id }: { id: string }) {
   const h = useHistory<EmailDoc>(() => docForTemplate(id))
   const doc = h.state
-  const baseName = useMemo(() => [...templates, ...extraTemplates].find((t) => t.id === id)?.name ?? 'Untitled email', [id])
+  const baseName = useMemo(() => starterTemplates.find((t) => t.id === id)?.name ?? 'Untitled email', [id])
   const [name, setName] = useState(baseName)
   const [sel, setSel] = useState<Sel>(null)
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop')
@@ -86,7 +85,7 @@ function Designer({ id }: { id: string }) {
 
   const lastSaved = useDraft(loaded, LS(`email:${id}`), () => ({
     value: { doc, name },
-    tpl: id.startsWith('new') ? { id, name, channel: 'email', folder: 'Campaigns', language: 'English', subject: doc.sender.subject, preview: doc.sender.preheader || stripHtml(allBlocks(doc).find((b) => b.type === 'paragraph')?.props.html ?? ''), updatedAt: '2026-12-20' } : undefined,
+    tpl: id.startsWith('new') ? { id, name, channel: 'email', folder: 'Campaigns', language: 'English', subject: doc.sender.subject, preview: doc.sender.preheader || stripHtml(allBlocks(doc).find((b) => b.type === 'paragraph')?.props.html ?? ''), updatedAt: new Date().toISOString().slice(0, 10) } : undefined,
   }), [doc, name])
 
   const persist = (key: string, v: unknown) => { try { localStorage.setItem(LS(key), JSON.stringify(v)) } catch { /* ignore */ } }
@@ -188,7 +187,7 @@ function Designer({ id }: { id: string }) {
     if (!tplName.trim()) { toast.error('Give the template a name'); return }
     const tid = uid('utpl')
     persist(`email:${tid}`, { doc, name: tplName })
-    upsertUserTemplate({ id: tid, name: tplName, channel: 'email', folder: tplFolder, language: 'English', subject: doc.sender.subject, preview: doc.sender.preheader || doc.sender.subject, updatedAt: '2026-12-20' })
+    upsertUserTemplate({ id: tid, name: tplName, channel: 'email', folder: tplFolder, language: 'English', subject: doc.sender.subject, preview: doc.sender.preheader || doc.sender.subject, updatedAt: new Date().toISOString().slice(0, 10) })
     setTplOpen(false)
     toast.success(`Saved as template "${tplName}"`, { description: `Folder: ${tplFolder}. Find it in the template library.` })
   }

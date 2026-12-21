@@ -344,7 +344,7 @@ export function computeAudience(rules: Rule[]): Audience {
 export const newEventRule = (type: 'did' | 'didnt' = 'did', event = 'Complete Order', join: 'and' | 'or' = 'and'): EventRule => ({ id: rid(), join, type, event, date: { kind: 'any' }, props: [], ...(type === 'did' ? { occurred: { op: '>=' as const, n: 1 } } : {}) })
 export const newAttrRule = (attr = 'email', join: 'and' | 'or' = 'and'): AttrRule => {
   const d = attrDef(attr)
-  return { id: rid(), join, type: 'attr', attr, op: ATTR_OPS[d.type][0].op, value: d.type === 'enum' ? d.options![0] : d.type === 'bool' ? 'yes' : d.type === 'days' ? '30' : '1', value2: '' }
+  return { id: rid(), join, type: 'attr', attr, op: ATTR_OPS[d.type][0].op, value: d.type === 'enum' ? (d.options?.[0] ?? '') : d.type === 'bool' ? 'yes' : d.type === 'days' ? '30' : '1', value2: '' }
 }
 
 export const ev = (type: 'did' | 'didnt', event: string, date: DateCond = { kind: 'any' }, props: PropFilter[] = []): EventRule => ({ ...newEventRule(type, event), date, props })

@@ -59,11 +59,11 @@ export function defaultProps(type: BlockType): P {
     case 'button':
       return { ...base, ...pad(12, 20, 12, 20), label: 'Shop now', actionType: 'website', url: 'https://mendeez.com/collections/new-arrivals', newTab: true, btnBg: '#111827', btnColor: '#ffffff', widthMode: 'auto', widthPct: 60, fontSize: 15, fontWeight: 600, lineHeight: 1.2, letterSpacing: 0, align: 'center', bpT: 12, bpR: 28, bpB: 12, bpL: 28, bW: 0, bColor: '#111827', rTL: 6, rTR: 6, rBR: 6, rBL: 6 }
     case 'image':
-      return { ...base, ...pad(0, 0, 0, 0), src: 'https://placehold.co/1200x600/d4d4d4/404040?text=Image', alt: '', link: '', widthPct: 100, align: 'center', radius: 0 }
+      return { ...base, ...pad(0, 0, 0, 0), src: '', alt: '', link: '', widthPct: 100, align: 'center', radius: 0 }
     case 'products':
-      return { ...base, source: 'collection', productIds: ['p1', 'p2', 'p3', 'p4'], collection: 'Winter 2026', count: 4, sort: 'collection', rows: 1, perRow: 2, showImage: true, showName: true, showPrice: true, showSale: true, showBadge: true, showDesc: false, showButton: true, buttonText: 'Shop now', btnBg: '#111827', btnColor: '#ffffff', btnRadius: 6, skipOOS: true, gap: 12, imageRatio: 'portrait', align: 'center', fontFamily: '', fontSize: 14, color: '#111827' }
+      return { ...base, source: 'collection', productIds: [], collection: '', count: 4, sort: 'collection', rows: 1, perRow: 2, showImage: true, showName: true, showPrice: true, showSale: true, showBadge: true, showDesc: false, showButton: true, buttonText: 'Shop now', btnBg: '#111827', btnColor: '#ffffff', btnRadius: 6, skipOOS: true, gap: 12, imageRatio: 'portrait', align: 'center', fontFamily: '', fontSize: 14, color: '#111827' }
     case 'video':
-      return { ...base, sourceType: 'link', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', fileName: '', thumb: 'https://placehold.co/1200x675/262626/fafafa?text=Video', widthPct: 100, align: 'center', radius: 0, playStyle: 'circle', tracking: true }
+      return { ...base, sourceType: 'link', url: '', fileName: '', thumb: '', widthPct: 100, align: 'center', radius: 0, playStyle: 'circle', tracking: true }
     case 'social':
       return { ...base, items: [{ network: 'instagram', url: 'https://instagram.com/mendeez' }, { network: 'facebook', url: 'https://facebook.com/mendeez' }, { network: 'whatsapp', url: 'https://wa.me/923001234567' }], style: 'circle', size: 32, spacing: 8, align: 'center' }
     case 'divider':
@@ -73,7 +73,7 @@ export function defaultProps(type: BlockType): P {
     case 'menu':
       return { ...base, items: [{ label: 'Shop', url: 'https://mendeez.com/collections/all' }, { label: 'New In', url: 'https://mendeez.com/collections/new' }, { label: 'Sale', url: 'https://mendeez.com/collections/sale' }], separator: '|', fontSize: 14, color: '#111827', bold: true, underline: false, align: 'center' }
     case 'table':
-      return { ...base, rowsN: 3, colsN: 3, headerRow: true, cells: [['Item', 'Qty', 'Price'], ['Winter Kurta', '1', 'Rs 4,900'], ['Wool Shawl', '1', 'Rs 3,800']], borderColor: '#d4d4d4', cellPad: 8, headerBg: '#f5f5f5', fontSize: 14, color: '#111827' }
+      return { ...base, rowsN: 3, colsN: 3, headerRow: true, cells: [['Item', 'Qty', 'Price'], ['', '', ''], ['', '', '']], borderColor: '#d4d4d4', cellPad: 8, headerBg: '#f5f5f5', fontSize: 14, color: '#111827' }
     case 'feedback':
       return { ...base, question: 'How was your experience with us?', ratingType: 'stars', color: '#f59e0b', align: 'center', textColor: '#111827' }
     case 'html':
@@ -81,7 +81,7 @@ export function defaultProps(type: BlockType): P {
     case 'spacer':
       return { padT: 0, padR: 0, padB: 0, padL: 0, ...frame(), height: 24 }
     case 'coupon':
-      return { ...base, label: 'Your exclusive code', code: '{{discount_code|WELCOME10}}', expiry: 'Valid for 5 days', couponBg: '#fafafa', couponColor: '#111827', couponBorder: '#111827', fontSize: 24, align: 'center' }
+      return { ...base, label: 'Your exclusive code', code: '{{discount_code}}', expiry: 'Valid for a limited time', couponBg: '#fafafa', couponColor: '#111827', couponBorder: '#111827', fontSize: 24, align: 'center' }
   }
 }
 

@@ -1,5 +1,6 @@
 // localStorage-backed bits of the template library. Call only from effects / event handlers.
 import type { Template } from '@/data/types'
+import { starterTemplates } from './data'
 
 const K = { user: 'engage:user-templates', over: 'engage:tpl-overrides', folders: 'engage:tpl-folders' }
 
@@ -29,3 +30,10 @@ export function readWaState(id: string): { status?: Template['status'] | 'draft'
   try { const raw = localStorage.getItem(`engage:wa:${id}`); return raw ? JSON.parse(raw) : null } catch { return null }
 }
 export function writeUserTemplatesRaw(list: Template[]) { write(K.user, list) }
+
+/** True for a brand-new design (id starts with "new"), a starter template, or a saved template that was not deleted. */
+export function isKnownTemplate(id: string): boolean {
+  if (id.startsWith('new')) return true
+  if (readOverrides().deleted.includes(id)) return false
+  return starterTemplates.some((t) => t.id === id) || readUserTemplates().some((t) => t.id === id)
+}

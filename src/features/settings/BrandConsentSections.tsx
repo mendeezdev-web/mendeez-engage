@@ -12,7 +12,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
-import { fmtNum } from '@/data/mock'
+import { fmtNum } from '@/lib/format'
 import { FieldRow, SettingCard } from './shared'
 import { SimpleSelect } from '@/components/app/simple-select'
 
@@ -47,8 +47,8 @@ export function BrandSection() {
   const [colors, setColors] = useState({ primary: '#1f2937', accent: '#b45309', background: '#ffffff', text: '#111827' })
   const [headingFont, setHeadingFont] = useState('Playfair Display')
   const [bodyFont, setBodyFont] = useState('Inter')
-  const [logoName, setLogoName] = useState('mendeez-logo.png')
-  const [header, setHeader] = useState('Mendeez | Free delivery on orders above Rs 3,000')
+  const [logoName] = useState('')
+  const [header, setHeader] = useState('Mendeez')
   const [footer, setFooter] = useState('Mendeez, Lahore, Pakistan. You are receiving this because you opted in.')
   const [tone, setTone] = useState('friendly')
   const [use, setUse] = useState(['new arrivals', 'limited time', 'crafted'])
@@ -72,11 +72,11 @@ export function BrandSection() {
           <div className="flex items-center gap-4">
             <Logo height={20} />
             <div>
-              <p className="text-sm font-medium">{logoName}</p>
+              <p className="text-sm font-medium">{logoName || 'No logo uploaded'}</p>
               <p className="text-xs text-muted-foreground">SVG or PNG, at least 400px wide</p>
             </div>
           </div>
-          <Button variant="outline" onClick={() => { setLogoName('mendeez-logo-new.png'); toast.success('Logo uploaded') }}><Upload /> Replace</Button>
+          <Button variant="outline" onClick={() => { toast.info('Logo upload becomes available once file storage is connected') }}><Upload /> Replace</Button>
         </div>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {(Object.keys(colors) as (keyof typeof colors)[]).map((k) => (
@@ -93,10 +93,10 @@ export function BrandSection() {
           <FieldRow label="Body font"><SimpleSelect value={bodyFont} onChange={setBodyFont} options={fonts} /></FieldRow>
         </div>
         <div className="rounded-md border p-4" style={{ background: colors.background, color: colors.text }}>
-          <p className="text-lg font-semibold" style={{ fontFamily: headingFont }}>Winter Collection is here</p>
-          <p className="mt-1 text-sm" style={{ fontFamily: bodyFont }}>Handcrafted kurtas and shawls, delivered across Pakistan.</p>
+          <p className="text-lg font-semibold" style={{ fontFamily: headingFont }}>Headline preview</p>
+          <p className="mt-1 text-sm" style={{ fontFamily: bodyFont }}>Body text preview in your brand fonts.</p>
           <span className="mt-3 inline-block rounded-md px-3 py-1.5 text-sm" style={{ background: colors.primary, color: colors.background }}>Shop now</span>
-          <span className="ml-2 text-sm font-medium" style={{ color: colors.accent }}>Up to 15% off</span>
+          <span className="ml-2 text-sm font-medium" style={{ color: colors.accent }}>Offer text</span>
         </div>
       </SettingCard>
 
@@ -138,12 +138,7 @@ export function ConsentSection() {
   const [subject, setSubject] = useState('You have been unsubscribed')
   const [body, setBody] = useState('You will no longer receive marketing emails from Mendeez. You will still get order updates for any orders you place.')
   const [stopText, setStopText] = useState('Reply STOP to unsubscribe')
-  const [list, setList] = useState<Suppressed[]>([
-    { id: 'x1', value: '+92 300 9998877', kind: 'Phone', reason: 'Replied STOP', added: '2026-12-18' },
-    { id: 'x2', value: 'noreply@spam-test.com', kind: 'Email', reason: 'Hard bounce', added: '2026-12-15' },
-    { id: 'x3', value: 'shabana.tariq@gmail.com', kind: 'Email', reason: 'Spam complaint', added: '2026-12-10' },
-    { id: 'x4', value: '+92 345 1112233', kind: 'Phone', reason: 'Manual', added: '2026-11-30' },
-  ])
+  const [list, setList] = useState<Suppressed[]>([])
   const [entry, setEntry] = useState('')
   const [entryError, setEntryError] = useState<string>()
   const [q, setQ] = useState('')
@@ -157,7 +152,7 @@ export function ConsentSection() {
     if (!isEmail && !isPhone) { setEntryError('Enter a valid email or a Pakistani mobile number (03xx xxxxxxx)'); return }
     const norm = isEmail ? v.toLowerCase() : `+92 ${digits.slice(-10, -7)} ${digits.slice(-7)}`
     if (list.some((x) => x.value === norm)) { setEntryError('Already on the suppression list'); return }
-    setList((l) => [{ id: `x${Date.now()}`, value: norm, kind: isEmail ? 'Email' : 'Phone', reason: 'Manual', added: '2026-12-20' }, ...l])
+    setList((l) => [{ id: `x${Date.now()}`, value: norm, kind: isEmail ? 'Email' : 'Phone', reason: 'Manual', added: new Date().toISOString().slice(0, 10) }, ...l])
     setEntry('')
     setEntryError(undefined)
     toast.success('Added to suppression list. Takes effect immediately.')
@@ -191,7 +186,7 @@ export function ConsentSection() {
       <SettingCard
         title="Suppression list"
         description="Numbers and emails that must never be messaged. Hard bounces and STOP replies are added automatically."
-        action={<Button size="sm" variant="outline" onClick={() => toast.success('Suppression list exported. The export is logged.')}><Download /> Export CSV</Button>}
+        action={<Button size="sm" variant="outline" onClick={() => (list.length ? toast.success('Suppression list exported. The export is logged.') : toast.info('The suppression list is empty, nothing to export'))}><Download /> Export CSV</Button>}
       >
         <div className="flex flex-wrap items-start gap-2">
           <div className="flex-1 space-y-1.5">
@@ -216,7 +211,7 @@ export function ConsentSection() {
             {shown.length === 0 && <TableRow className="hover:bg-transparent"><TableCell colSpan={5}><EmptyState title={q ? 'No matching entries' : 'The suppression list is empty'} description={q ? 'Check the spelling or clear the search.' : 'Add a phone number or email above to stop all messages to it.'} action={q ? <Button variant="outline" onClick={() => setQ('')}>Clear search</Button> : undefined} /></TableCell></TableRow>}
           </TableBody>
         </Table>
-        <p className="text-xs text-muted-foreground">{fmtNum(1_284)} contacts are suppressed in total. Customer data export and deletion requests are logged.</p>
+        <p className="text-xs text-muted-foreground">{fmtNum(list.length)} contacts are suppressed in total. Customer data export and deletion requests are logged.</p>
       </SettingCard>
     </div>
   )

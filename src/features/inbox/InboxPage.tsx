@@ -19,9 +19,10 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sh
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { templates } from '@/data/mock'
+import Link from 'next/link'
+import { templates } from '@/data/collections'
 import { cn } from '@/lib/utils'
-import { ME, NOW, WINDOW_HOURS, allTags, conversations as seed, quickReplies, teamMembers } from './data'
+import { ME, WINDOW_HOURS, allTags, conversations as seed, quickReplies, teamMembers } from './data'
 import type { Conversation, Msg } from './data'
 import { ProfilePanel } from './ProfilePanel'
 import { InlineText, MessageText } from './urdu'
@@ -32,17 +33,18 @@ type Filter = 'all' | 'mine' | 'unassigned' | 'bot' | 'closed'
 const initials = (n: string) => n.split(' ').map((p) => p[0]).slice(0, 2).join('')
 const memberName = (id?: string) => teamMembers.find((m) => m.id === id)?.name
 
-/** The app clock: fixed start, advanced a minute per action so SSR and client agree. */
-function clockAt(tick: number) {
-  const mins = 10 * 60 + 30 + tick
-  return `2026-12-20T${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`
+/** Current local time as YYYY-MM-DDTHH:mm, the same shape as message timestamps. Read in effects and handlers only. */
+function nowIso() {
+  const d = new Date()
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
-function shortTime(at: string) {
-  const day = at.slice(0, 10)
-  if (day === NOW.slice(0, 10)) return at.slice(11, 16)
-  const d = Number(at.slice(8, 10))
-  return `${d} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(at.slice(5, 7)) - 1]}`
+function shortTime(at: string, now: string) {
+  if (!at) return ''
+  if (now && at.slice(0, 10) === now.slice(0, 10)) return at.slice(11, 16)
+  const month = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(at.slice(5, 7)) - 1]
+  return month ? `${Number(at.slice(8, 10))} ${month}` : ''
 }
 
 function lastInbound(c: Conversation) {
@@ -54,7 +56,7 @@ function windowLeft(c: Conversation, now: string) {
   const last = lastInbound(c)
   if (!last) return 0
   const hours = WINDOW_HOURS - (Date.parse(now) - Date.parse(last)) / 3_600_000
-  return Math.max(0, hours)
+  return Number.isFinite(hours) ? Math.max(0, hours) : 0
 }
 
 function fmtLeft(h: number) {
@@ -63,35 +65,35 @@ function fmtLeft(h: number) {
   return `${hh}h ${String(mm).padStart(2, '0')}m`
 }
 
-const lastMsg = (c: Conversation) => c.messages.filter((m) => m.from !== 'system').at(-1) ?? c.messages[c.messages.length - 1]
+const lastMsg = (c: Conversation): Msg | undefined => c.messages.filter((m) => m.from !== 'system').at(-1) ?? c.messages[c.messages.length - 1]
 
 export default function InboxPage() {
   const [convs, setConvs] = useState<Conversation[]>(seed)
-  const [selectedId, setSelectedId] = useState<string>('cv1')
+  const [selectedId, setSelectedId] = useState<string>('')
   const [filter, setFilter] = useState<Filter>('all')
   const [tagFilter, setTagFilter] = useState('all')
   const [query, setQuery] = useState('')
-  const [tick, setTick] = useState(0)
+  const [now, setNow] = useState('')
   const [reply, setReply] = useState('')
   const [loading, setLoading] = useState(true)
   const [profileOpen, setProfileOpen] = useState(false)
-  const [templateId, setTemplateId] = useState('tp1')
+  const [templateId, setTemplateId] = useState('')
   const [newTag, setNewTag] = useState('')
   const bottom = useRef<HTMLDivElement>(null)
 
-  const now = clockAt(tick)
   const selected = convs.find((c) => c.id === selectedId)
 
   useEffect(() => { const t = setTimeout(() => setLoading(false), 350); return () => clearTimeout(t) }, [])
+  useEffect(() => { setNow(nowIso()); const i = setInterval(() => setNow(nowIso()), 60_000); return () => clearInterval(i) }, [])
   useEffect(() => { bottom.current?.scrollIntoView({ block: 'end' }) }, [selectedId, selected?.messages.length])
 
   function update(id: string, fn: (c: Conversation) => Conversation) {
     setConvs((l) => l.map((c) => (c.id === id ? fn(c) : c)))
   }
   function push(id: string, msg: Omit<Msg, 'id' | 'at'>) {
-    const t = tick + 1
-    setTick(t)
-    update(id, (c) => ({ ...c, messages: [...c.messages, { ...msg, id: `m${c.messages.length + 1}`, at: clockAt(t) }] }))
+    const t = nowIso()
+    setNow(t)
+    update(id, (c) => ({ ...c, messages: [...c.messages, { ...msg, id: `m${c.messages.length + 1}`, at: t }] }))
   }
 
   const counts = useMemo(() => ({
@@ -130,7 +132,7 @@ export default function InboxPage() {
 
   function sendTemplate() {
     if (!selected) return
-    const tpl = templates.find((t) => t.id === templateId)
+    const tpl = (templates.filter((t) => t.channel === 'whatsapp').find((t) => t.id === templateId) ?? templates.find((t) => t.channel === 'whatsapp'))
     if (!tpl) return
     push(selected.id, { from: 'agent', author: memberName(ME), kind: 'template', text: `Template "${tpl.name}": ${tpl.preview}`, status: 'sent' })
     if (!selected.assignee) update(selected.id, (c) => ({ ...c, assignee: ME }))
@@ -174,18 +176,13 @@ export default function InboxPage() {
     toast.success('You took over from the chatbot')
   }
 
-  function simulateReply(c: Conversation) {
-    push(c.id, { from: 'customer', text: 'Hi, any update on this?' })
-    update(c.id, (x) => ({ ...x, unread: 0, status: 'open' }))
-    toast('Customer replied. The 24-hour window re-opened.')
-  }
-
   const left = selected ? windowLeft(selected, now) : 0
   const windowOpen = left > 0
   const botActive = selected?.handler === 'bot' && selected.status === 'open'
   const readOnly = selected?.status === 'closed'
   const unreadTotal = convs.reduce((s, c) => s + c.unread, 0)
-  const tpl = templates.find((x) => x.id === templateId)
+  const waTemplates = templates.filter((t) => t.channel === 'whatsapp')
+  const tpl = waTemplates.find((x) => x.id === templateId) ?? waTemplates[0]
 
   return (
     <div>
@@ -195,6 +192,17 @@ export default function InboxPage() {
         actions={<p className="text-sm text-muted-foreground tabular-nums" aria-live="polite">{unreadTotal} unread · {counts.unassigned} unassigned</p>}
       />
 
+      {!loading && convs.length === 0 ? (
+        <Card>
+          <EmptyState
+            icon={InboxIcon}
+            className="py-20"
+            title="No conversations yet"
+            description="Replies from customers arrive here once WhatsApp is connected."
+            action={<Button variant="outline" nativeButton={false} render={<Link href="/settings/channels" />}>Connect WhatsApp</Button>}
+          />
+        </Card>
+      ) : (
       <Card className="grid h-[calc(100vh-12rem)] min-h-[520px] grid-cols-[300px_minmax(0,1fr)] gap-0 py-0 xl:grid-cols-[300px_minmax(0,1fr)_300px]">
         {/* Conversation list */}
         <div className="flex min-h-0 flex-col border-r">
@@ -235,6 +243,7 @@ export default function InboxPage() {
               <ul>
                 {list.map((c) => {
                   const lm = lastMsg(c)
+                  if (!lm) return null
                   return (
                     <li key={c.id} className="border-b last:border-b-0">
                       <button
@@ -245,7 +254,7 @@ export default function InboxPage() {
                       >
                         <span className="flex items-center justify-between gap-2">
                           <span className={cn('truncate text-sm', c.unread ? 'font-semibold' : 'font-medium')}>{c.name}</span>
-                          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{shortTime(lm.at)}</span>
+                          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{shortTime(lm.at, now)}</span>
                         </span>
                         <span className="line-clamp-1 text-xs text-muted-foreground">{lm.from === 'agent' ? 'You: ' : lm.from === 'bot' ? 'Chatbot: ' : ''}<InlineText text={lm.text} /></span>
                         <span className="flex flex-wrap items-center gap-1">
@@ -334,7 +343,6 @@ export default function InboxPage() {
                   {windowOpen ? `24-hour window open, ${fmtLeft(left)} left` : '24-hour window closed, templates only'}
                 </Badge>
                 {selected.campaign && <Badge variant="outline">From campaign: {selected.campaign.name}</Badge>}
-                <Button variant="ghost" className="ml-auto" onClick={() => simulateReply(selected)}>Simulate customer reply</Button>
               </div>
 
               <ScrollArea className="min-h-0 flex-1">
@@ -379,13 +387,13 @@ export default function InboxPage() {
                       <SimpleSelect
                         aria-label="Template to send"
                         className="min-w-64 flex-1"
-                        value={templateId}
+                        value={tpl?.id ?? ''}
                         onChange={setTemplateId}
-                        options={templates.filter((t) => t.channel === 'whatsapp').map((t) => ({ value: t.id, label: `${t.name} (${t.status})` }))}
+                        options={waTemplates.map((t) => ({ value: t.id, label: `${t.name} (${t.status})` }))}
                       />
-                      <Button disabled={tpl?.status !== 'approved'} onClick={sendTemplate}>Send template</Button>
+                      <Button disabled={!tpl || tpl.status !== 'approved'} onClick={sendTemplate}>Send template</Button>
                     </div>
-                    {tpl?.status !== 'approved' && <p role="alert" className="text-xs text-destructive">Only approved templates can be sent.</p>}
+                    {!tpl ? <p className="text-xs text-muted-foreground">No WhatsApp templates yet. Create and submit one under Templates.</p> : tpl.status !== 'approved' && <p role="alert" className="text-xs text-destructive">Only approved templates can be sent.</p>}
                     {tpl && <MessageText text={tpl.preview} className="rounded-md bg-muted p-2.5 text-xs text-muted-foreground" />}
                   </div>
                 )}
@@ -399,6 +407,7 @@ export default function InboxPage() {
           {selected ? <ScrollArea className="h-full"><ProfilePanel conv={selected} /></ScrollArea> : null}
         </div>
       </Card>
+      )}
 
       <Sheet open={profileOpen} onOpenChange={setProfileOpen}>
         <SheetContent>

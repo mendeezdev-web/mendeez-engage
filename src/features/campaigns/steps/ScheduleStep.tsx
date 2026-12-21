@@ -1,14 +1,13 @@
 "use client"
 
+import { TODAY_ISO } from '@/lib/dates'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
-import { DataBar } from '@/components/app/data-bar'
 import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
-import { fmtNum } from '@/data/mock'
+import { fmtNum } from '@/lib/format'
 import { RULE_DEFAULTS } from '@/data/rates'
-import { ORDER_STAGES, TIME_ZONES, TRIGGER_EVENTS, WARMUP, scheduleLine, typeMeta } from '../data'
+import { ORDER_STAGES, TIME_ZONES, TRIGGER_EVENTS, scheduleLine, typeMeta } from '../data'
 import { Field, Panel, Setting } from '../kit'
 import type { StepProps } from './types'
 import { SimpleSelect } from '@/components/app/simple-select'
@@ -16,25 +15,15 @@ import { SimpleSelect } from '@/components/app/simple-select'
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 
 export function WarmupPanel({ audience }: { audience: number }) {
-  const w = WARMUP
-  const minutes = Math.ceil(audience / w.perMinute)
-  const progress = 100 - (w.remaining / (w.remaining + 1_200_000)) * 100
   return (
     <Panel
       title="Spam protection"
-      description="Our sending IP is warming up. Volume is raised step by step so Gmail and Outlook do not send us to spam."
-      actions={<Badge variant="secondary">{w.label}</Badge>}
+      description="A new sending domain is warmed up gradually so Gmail and Outlook do not send us to spam. Volume is raised step by step."
     >
-      <div className="grid gap-4 sm:grid-cols-3">
-        <div><p className="text-xs text-muted-foreground">Current stage</p><p className="font-medium">{w.stage}: {w.label}</p></div>
-        <div><p className="text-xs text-muted-foreground">Current limit</p><p className="font-medium">up to {fmtNum(w.perMinute)} emails a minute</p></div>
-        <div><p className="text-xs text-muted-foreground">Until the next step</p><p className="font-medium tabular-nums">{fmtNum(w.remaining)} more until {w.nextPerMinute}/min</p></div>
-      </div>
-      <DataBar className="w-full" label="Warm-up progress" value={progress} />
       <p className="text-sm text-muted-foreground">
         {audience > 0
-          ? `Your audience of ${fmtNum(audience)} will be queued and sent at the allowed speed, taking about ${minutes >= 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes} min`}. No action needed.`
-          : 'Pick a segment to see how long sending will take at the current speed.'}
+          ? `Your audience of ${fmtNum(audience)} will be queued and sent at the speed the email provider allows. Live warm-up progress shows here once the email provider is connected.`
+          : 'Pick a segment to see how many customers this campaign will be queued for.'}
       </p>
     </Panel>
   )
@@ -55,7 +44,7 @@ export default function ScheduleStep({ draft, errors, patch, audience }: StepPro
           {type === 'one-time' && (
             <div className="grid gap-4 md:grid-cols-2">
               <Field label="When will the campaign run?" htmlFor="sched-date" error={errors.date}>
-                <Input id="sched-date" type="date" min="2026-12-20" value={s.date} onChange={(e) => set({ date: e.target.value })} aria-invalid={!!errors.date || undefined} />
+                <Input id="sched-date" type="date" min={TODAY_ISO} value={s.date} onChange={(e) => set({ date: e.target.value })} aria-invalid={!!errors.date || undefined} />
               </Field>
               <Field label="What time will the campaign be active?" htmlFor="sched-time" error={errors.time}>
                 <Input id="sched-time" type="time" value={s.time} onChange={(e) => set({ time: e.target.value })} aria-invalid={!!errors.time || undefined} />
@@ -80,7 +69,7 @@ export default function ScheduleStep({ draft, errors, patch, audience }: StepPro
               </div>
               <div className="grid gap-4 md:grid-cols-2">
                 <Field label="Start date" htmlFor="start-date" error={errors.startDate}>
-                  <Input id="start-date" type="date" min="2026-12-20" value={s.startDate} onChange={(e) => set({ startDate: e.target.value })} aria-invalid={!!errors.startDate || undefined} />
+                  <Input id="start-date" type="date" min={TODAY_ISO} value={s.startDate} onChange={(e) => set({ startDate: e.target.value })} aria-invalid={!!errors.startDate || undefined} />
                 </Field>
                 <Field label="End date (optional)" htmlFor="end-date" error={errors.endDate}>
                   <Input id="end-date" type="date" value={s.endDate} onChange={(e) => set({ endDate: e.target.value })} aria-invalid={!!errors.endDate || undefined} />

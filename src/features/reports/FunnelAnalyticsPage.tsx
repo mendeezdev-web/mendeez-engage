@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo, useState } from 'react'
+import Link from 'next/link'
 import { ArrowDown, ArrowUp, BookmarkPlus, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { AnimatedBarChart, FunnelBars } from '@/components/app/charts'
@@ -15,12 +16,12 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { events, fmtNum } from '@/data/mock'
-import { buckets, computeFunnel, formatDuration, segmentFactors } from './data'
-import { ChartCard, DateRangeFilter, defaultRange, ExportButton, pct, ReportBoundary, ReportSkeleton, SampleDataNote, useReportReady, type Range } from './shared'
+import { events } from '@/data/collections'
+import { fmtNum } from '@/lib/format'
+import { buckets, computeFunnel, formatDuration, rangeWindow, segmentOptions } from './data'
+import { ChartCard, DateRangeFilter, defaultRange, ExportButton, NoData, pct, ReportBoundary, ReportSkeleton, useReportReady, type Range } from './shared'
 import { SimpleSelect } from '@/components/app/simple-select'
 
-const counts30: Record<string, number> = Object.fromEntries(events.map((e) => [e.name, e.count30d]))
 const eventOptions = events.map((e) => ({ value: e.name, label: e.name }))
 
 interface Saved {
@@ -28,6 +29,7 @@ interface Saved {
   name: string
   steps: string[]
 }
+/** Ready-made funnel definitions. They are starting points, not results. */
 const initialSaved: Saved[] = [
   { id: 'f1', name: 'Browse to purchase', steps: ['Product Viewed', 'Added to Cart', 'Checkout Started', 'Complete Order'] },
   { id: 'f2', name: 'Sign-up to first order', steps: ['Signed Up', 'Product Viewed', 'Complete Order'] },
@@ -52,26 +54,29 @@ function FunnelAnalytics() {
   const [saved, setSaved] = useState<Saved[]>(initialSaved)
   const [activeId, setActiveId] = useState<string | null>('f1')
 
-  const seg = segmentFactors.find((s) => s.id === segment) ?? segmentFactors[0]
-  const seed = Number(windowDays) === 1 ? -6 : Number(windowDays) === 30 ? 4 : 0
-  const funnel = useMemo(() => computeFunnel(steps, counts30, seg.factor, seg.id, range.days, seed), [steps, seg, range.days, seed])
+  const seg = segmentOptions.find((s) => s.id === segment) ?? segmentOptions[0]
+  const win = Number(windowDays)
+  const w = useMemo(() => rangeWindow(range.days, range.endAgo), [range.days, range.endAgo])
+  const funnel = useMemo(() => computeFunnel(steps, seg.id, w.from, w.to, win), [steps, seg.id, w, win])
 
   const first = funnel[0]
   const last = funnel[funnel.length - 1]
-  const overall = first && first.count > 0 ? (last.count / first.count) * 100 : 0
-  const worst = funnel.slice(1).reduce<(typeof funnel)[number] | null>((m, s) => (!m || s.dropPct > m.dropPct ? s : m), null)
+  const hasFunnel = !!first && first.count > 0
+  const overall = hasFunnel ? (last.count / first.count) * 100 : NaN
+  const worst = hasFunnel ? funnel.slice(1).reduce<(typeof funnel)[number] | null>((m, s) => (!m || s.dropPct > m.dropPct ? s : m), null) : null
+  const rateOf = (f: { count: number }[]) => (f.length > 0 && f[0].count > 0 ? (f[f.length - 1].count / f[0].count) * 100 : 0)
 
   const bySegment = useMemo(
-    () => segmentFactors.map((s) => ({ ...s, steps: computeFunnel(steps, counts30, s.factor, s.id, range.days, seed) })),
-    [steps, range.days, seed],
+    () => segmentOptions.map((s) => ({ ...s, steps: computeFunnel(steps, s.id, w.from, w.to, win) })),
+    [steps, w, win],
   )
   const byDate = useMemo(() => {
-    const bs = buckets(Math.max(range.days, 28)).slice(-8)
-    return bs.map((b, i) => {
-      const f = computeFunnel(steps, counts30, seg.factor, seg.id, 7, seed + (i % 3) - 1)
-      return { label: `Week of ${b.label}`, start: f[0]?.count ?? 0, end: f[f.length - 1]?.count ?? 0, rate: f[0]?.count ? (f[f.length - 1].count / f[0].count) * 100 + (i - 4) * 0.12 : 0 }
+    const bs = buckets(Math.max(range.days, 28), range.endAgo).slice(-8)
+    return bs.map((b) => {
+      const f = computeFunnel(steps, seg.id, b.from, b.to, win)
+      return { label: `Week of ${b.label}`, start: f[0]?.count ?? 0, end: f[f.length - 1]?.count ?? 0, rate: rateOf(f) }
     })
-  }, [steps, seg, range.days, seed])
+  }, [steps, seg.id, range.days, range.endAgo, win])
 
   const setStep = (i: number, v: string) => {
     setSteps((s) => s.map((x, idx) => (idx === i ? v : x)))
@@ -116,7 +121,7 @@ function FunnelAnalytics() {
         description={`Build a funnel from any events and see the drop-off between each step · ${range.label}`}
         actions={<ExportButton filename="funnel.csv" rows={exportRows} />}
       />
-      <FilterBar actions={<SampleDataNote />}>
+      <FilterBar>
         <DateRangeFilter value={range} onChange={setRange} />
       </FilterBar>
 
@@ -138,7 +143,7 @@ function FunnelAnalytics() {
             </div>
             <div className="mt-5 space-y-3 border-t pt-4">
               <Field label="Segment">
-                <SimpleSelect aria-label="Segment" className="w-full" value={segment} onChange={setSegment} options={segmentFactors.map((s) => ({ value: s.id, label: s.name }))} />
+                <SimpleSelect aria-label="Segment" className="w-full" value={segment} onChange={setSegment} options={segmentOptions.map((s) => ({ value: s.id, label: s.name }))} />
               </Field>
               <Field label="Conversion window">
                 <SimpleSelect aria-label="Conversion window" className="w-full" value={windowDays} onChange={setWindowDays} options={[{ value: '1', label: 'Within 1 day' }, { value: '7', label: 'Within 7 days' }, { value: '30', label: 'Within 30 days' }]} />
@@ -154,7 +159,7 @@ function FunnelAnalytics() {
             </div>
           </ChartCard>
 
-          <ChartCard flush title="Saved funnels">
+          <ChartCard flush title="Ready-made and saved funnels">
             {saved.length === 0 ? (
               <EmptyState title="No saved funnels yet" description="Build a funnel above, then use Save funnel to open it again later." />
             ) : (
@@ -177,12 +182,12 @@ function FunnelAnalytics() {
           <div className="grid gap-4 sm:grid-cols-3">
             <StatCard label="Entered funnel" value={fmtNum(first?.count ?? 0)} hint={first?.event} />
             <StatCard label="Completed" value={fmtNum(last?.count ?? 0)} hint={`${pct(overall)} overall conversion`} />
-            <StatCard label="Biggest drop-off" value={worst ? pct(worst.dropPct) : 'n/a'} hint={worst ? `Before ${worst.event}` : undefined} />
+            <StatCard label="Biggest drop-off" value={worst ? pct(worst.dropPct) : '\u2013'} hint={worst ? `Before ${worst.event}` : undefined} />
           </div>
 
           <ChartCard title="Funnel" description={`${seg.name} · converted within ${windowDays === '1' ? '1 day' : `${windowDays} days`}`}>
-            <FunnelBars key={`${steps.join('|')}-${seg.id}-${windowDays}`} ariaLabel={`Funnel from ${first?.event ?? 'first step'} to ${last?.event ?? 'last step'}: ${pct(overall)} overall conversion`} steps={funnel.map((s, i) => ({ label: `${i + 1}. ${s.event}`, value: s.count }))} />
-            <p className="mt-3 text-xs text-muted-foreground">Percentages show each step as a share of the first step. Drop-off between steps is in the table below.</p>
+            {!hasFunnel ? <NoData title="No events received yet" description="Customers who do these events in order will appear here once events are flowing in." action={<Button variant="outline" nativeButton={false} render={<Link href="/settings/store" />}>Connect Shopify</Button>} /> : <FunnelBars key={`${steps.join('|')}-${seg.id}-${windowDays}`} ariaLabel={`Funnel from ${first?.event ?? 'first step'} to ${last?.event ?? 'last step'}: ${pct(overall)} overall conversion`} steps={funnel.map((s, i) => ({ label: `${i + 1}. ${s.event}`, value: s.count }))} />}
+            {hasFunnel && <p className="mt-3 text-xs text-muted-foreground">Percentages show each step as a share of the first step. Drop-off between steps is in the table below.</p>}
           </ChartCard>
 
           <ChartCard
@@ -208,10 +213,10 @@ function FunnelAnalytics() {
                     <TableCell>{i + 1}. {s.event}</TableCell>
                     <TableCell className="text-right tabular-nums">{fmtNum(s.count)}</TableCell>
                     <TableCell className="text-right tabular-nums">{pct(s.pctOfFirst)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{i === 0 ? '-' : pct(s.pctOfPrev)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{i === 0 ? '-' : fmtNum(s.dropped)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{i === 0 ? '-' : pct(s.dropPct)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{i === 0 ? '-' : formatDuration(s.medianMins)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{i === 0 ? '\u2013' : pct(s.pctOfPrev)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{i === 0 ? '\u2013' : fmtNum(s.dropped)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{i === 0 ? '\u2013' : pct(s.dropPct)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{i === 0 ? '\u2013' : formatDuration(s.medianMins)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -233,12 +238,14 @@ function FunnelAnalytics() {
           >
             {breakdown === 'none' && <EmptyState title="Comparison is off" description="Choose By segment or By date to compare conversion for this funnel." action={<Button variant="outline" onClick={() => setBreakdown('segment')}>Compare by segment</Button>} />}
 
-            {breakdown === 'segment' && (
+            {breakdown !== 'none' && !hasFunnel && <NoData title="No events received yet" description="Comparisons appear once customers have completed the first step." />}
+
+            {breakdown === 'segment' && hasFunnel && (
               <div className="space-y-4">
                 <AnimatedBarChart
                   horizontal
                   ariaLabel="Overall funnel conversion by segment"
-                  data={bySegment.map((x) => ({ name: x.name, rate: Number(((x.steps[x.steps.length - 1].count / Math.max(x.steps[0].count, 1)) * 100).toFixed(2)) }))}
+                  data={bySegment.map((x) => ({ name: x.name, rate: Number(rateOf(x.steps).toFixed(2)) }))}
                   xKey="name"
                   height={Math.max(220, bySegment.length * 32 + 24)}
                   valueFormatter={(v) => `${v}%`}
@@ -257,16 +264,16 @@ function FunnelAnalytics() {
                       <TableRow key={s.id}>
                         <TableCell className="font-medium">{s.name}</TableCell>
                         {s.steps.map((st, i) => <TableCell key={i} className="text-right tabular-nums">{fmtNum(st.count)}</TableCell>)}
-                        <TableCell className="text-right tabular-nums">{pct((s.steps[s.steps.length - 1].count / Math.max(s.steps[0].count, 1)) * 100)}</TableCell>
+                        <TableCell className="text-right tabular-nums">{pct(rateOf(s.steps))}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
                 </Table>
-                <ExportButton size="sm" filename="funnel-by-segment.csv" rows={() => [['Segment', ...steps, 'Overall %'], ...bySegment.map((s) => [s.name, ...s.steps.map((x) => x.count), ((s.steps[s.steps.length - 1].count / Math.max(s.steps[0].count, 1)) * 100).toFixed(2)])]} />
+                <ExportButton size="sm" filename="funnel-by-segment.csv" rows={() => [['Segment', ...steps, 'Overall %'], ...bySegment.map((s) => [s.name, ...s.steps.map((x) => x.count), rateOf(s.steps).toFixed(2)])]} />
               </div>
             )}
 
-            {breakdown === 'date' && (
+            {breakdown === 'date' && hasFunnel && (
               <div className="space-y-4">
                 <AnimatedBarChart
                   ariaLabel="Overall funnel conversion by week"

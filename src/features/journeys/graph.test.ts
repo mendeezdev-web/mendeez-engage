@@ -1,7 +1,14 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { appendAfter, deleteNode, insertOnEdge, mkEdge, validateGraph } from './graph'
 import { getFlowTemplate } from './templates'
 import type { FlowGraph, FlowNode } from './types'
+
+vi.mock('@/data/collections', () => ({
+  templates: [
+    { id: 'tp1', channel: 'whatsapp', name: 'Approved fixture', status: 'approved' },
+    { id: 'tp2', channel: 'whatsapp', name: 'Pending fixture', status: 'pending' },
+  ],
+}))
 
 const n = (id: string, type: FlowNode['type'], config = {}): FlowNode => ({ id, type, config })
 const ok = <T extends object>(r: T | { error: string }): T => { if ('error' in r) throw new Error(r.error); return r }

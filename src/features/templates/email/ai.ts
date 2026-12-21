@@ -29,32 +29,31 @@ export function aiDraftDoc(prompt: string, doc: EmailDoc): { doc: EmailDoc; summ
   }
   const pct = p.match(/(\d{1,2})\s*%/)?.[1]
   const days = p.match(/(\d+)\s*days?/)?.[1]
-  const collection = /winter|kurta/.test(p) ? 'Winter 2026' : /new arrival|new in/.test(p) ? 'New Arrivals' : /bestsell/.test(p) ? 'Bestsellers' : /essential|shirt|trouser/.test(p) ? 'Essentials' : 'Winter 2026'
-  const theme = /white friday|black friday|sale|clearance/.test(p) ? 'sale' : /welcome|new customer|sign/.test(p) ? 'welcome' : /cart|abandon/.test(p) ? 'cart' : /eid|festive/.test(p) ? 'eid' : /launch|new collection|arrival/.test(p) ? 'launch' : 'general'
+    const theme = /white friday|black friday|sale|clearance/.test(p) ? 'sale' : /welcome|new customer|sign/.test(p) ? 'welcome' : /cart|abandon/.test(p) ? 'cart' : /eid|festive/.test(p) ? 'eid' : /launch|new collection|arrival/.test(p) ? 'launch' : 'general'
   const titles: Record<string, string> = {
     sale: pct ? `${pct}% off, this week only` : 'Our biggest sale of the year', welcome: 'Welcome to Mendeez, {{first_name|friend}}', cart: 'You left something in your cart',
-    eid: 'The Eid collection is here', launch: `Meet the new ${collection} collection`, general: 'Something new from Mendeez',
+    eid: 'The Eid collection is here', launch: 'Meet the new collection', general: 'Something new from Mendeez',
   }
   const body: Record<string, string> = {
-    sale: 'Prices have dropped across the store. Grab your favourites before they are gone.', welcome: 'We are so happy to have you. Here is a little something to get you started.',
-    cart: 'Your picks are still waiting. Complete your order before they sell out.', eid: 'Handcrafted pieces for every celebration, designed to be loved.',
+    sale: 'Our sale is on. Take a look at your favourites.', welcome: 'We are so happy to have you. Here is a little something to get you started.',
+    cart: 'Your picks are still waiting. Complete your order when you are ready.', eid: 'Handcrafted pieces for every celebration, designed to be loved.',
     launch: 'Fresh designs, soft fabrics and a fit made for you.', general: 'Hi {{first_name|there}}, we have something we think you will love.',
   }
   const rows: Row[] = []
   rows.push(mkRow([withProps('image', { src: BRAND_LOGO, alt: 'Mendeez', widthPct: 40, padT: 20, padB: 20 })]))
-  rows.push(mkRow([withProps('image', { src: `https://placehold.co/1200x500/262626/fafafa?text=${encodeURIComponent(titles[theme].slice(0, 24))}`, alt: titles[theme], padT: 0, padB: 0 })]))
+  rows.push(mkRow([withProps('image', { src: '', alt: titles[theme], padT: 0, padB: 0 })]))
   const main: Block[] = [withProps('heading', { html: titles[theme] }), withProps('paragraph', { html: body[theme], align: 'center' })]
   if (pct || /discount|code|voucher|off/.test(p) || theme === 'welcome') main.push(withProps('coupon', { label: pct ? `${pct}% off code` : 'Your exclusive code', expiry: days ? `Valid for ${days} days` : 'Valid for 7 days' }))
   if (days || theme === 'sale') main.push(withProps('timer', { target: '2026-12-25T23:59' }))
   main.push(withProps('button', { label: theme === 'cart' ? 'Return to my cart' : 'Shop now' }))
   rows.push(mkRow(main))
-  rows.push(mkRow([withProps('products', { collection, count: 4, perRow: 2, rows: 2 })]))
+  rows.push(mkRow([withProps('products', { collection: '', count: 4, perRow: 2, rows: 2 })]))
   rows.push(mkRow([withProps('divider'), withProps('social')]))
   const sender = { ...doc.sender }
   if (!sender.subject) sender.subject = titles[theme]
   if (!sender.preheader) sender.preheader = body[theme].slice(0, 90)
   if (pct || /code|voucher/.test(p)) sender.useVoucher = true
-  return { doc: { ...doc, sender, rows: doc.rows.length ? [...doc.rows, ...rows] : rows }, summary: `Drafted a ${theme} email with ${rows.length} sections${pct ? `, a ${pct}% code` : ''} and products from ${collection}.` }
+  return { doc: { ...doc, sender, rows: doc.rows.length ? [...doc.rows, ...rows] : rows }, summary: `Drafted a ${theme} email with ${rows.length} sections${pct ? `, a ${pct}% code` : ''} and a products block. Connect Shopify to fill it.` }
 }
 
 function aiEdit(p: string, doc: EmailDoc): { doc: EmailDoc; summary: string } | null {

@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { PanelHeading } from '../chrome'
+import { ConnectShopify } from '../chrome'
 import { imageLibrary, productImages } from '../data'
 import type { Issue } from './audit'
 import { PaletteBlock, PaletteLayout } from './Canvas'
@@ -85,7 +86,7 @@ export function SidePanel({ tab, onTab, body, onBody, savedBlocks, onInsertSaved
           <TabsContent value="body"><BodySettings body={body} onChange={onBody} /></TabsContent>
           <TabsContent value="images" className="space-y-4">
             <div><PanelHeading>Shared library</PanelHeading>{imgGrid(imageLibrary)}</div>
-            <div><PanelHeading>Shopify product images</PanelHeading>{imgGrid(productImages)}</div>
+            <div><PanelHeading>Shopify product images</PanelHeading>{productImages.length ? imgGrid(productImages) : <ConnectShopify className="py-4" />}</div>
           </TabsContent>
           <TabsContent value="uploads" className="space-y-3">
             <input ref={file} type="file" accept="image/*" multiple aria-label="Choose images to upload" className="hidden" onChange={(e) => { Array.from(e.target.files ?? []).forEach(env.addUpload); e.target.value = '' }} />

@@ -43,6 +43,10 @@ const sides = (p: P, prefix = 'pad') => esc(`${p[prefix + 'T'] ?? 0}px ${p[prefi
 const border = (p: P) => (p.borderW > 0 ? `border:${esc(p.borderW)}px ${esc(p.borderStyle || 'solid')} ${esc(p.borderColor)};` : '')
 const ff = (p: P) => (p.fontFamily ? `font-family:${esc(p.fontFamily)};` : '')
 
+function placeholderTile(label: string, height: number, widthPct: number) {
+  return `<div style="box-sizing:border-box;display:flex;align-items:center;justify-content:center;width:${esc(widthPct)}%;max-width:100%;height:${height}px;margin:0 auto;background:#f5f5f5;border:1px dashed #d4d4d4;color:#737373;font:13px Arial,sans-serif">${label}</div>`
+}
+
 export function pickProducts(p: P): CatalogProduct[] {
   let list: CatalogProduct[]
   if (p.source === 'selected') list = (p.productIds as string[]).map((id) => catalog.find((c) => c.id === id)).filter((x): x is CatalogProduct => !!x)
@@ -85,12 +89,18 @@ function inner(b: Block, p: P, ctx: RenderCtx): string {
       return `<div class="tx-${b.id}" style="text-align:${esc(p.align)}"><a href="${href}" ${p.newTab && p.actionType === 'website' ? 'target="_blank"' : ''} style="display:inline-block;box-sizing:border-box;text-decoration:none;text-align:center;${w}background:${esc(p.btnBg)};color:${esc(p.btnColor)};font-size:${esc(p.fontSize)}px;font-weight:${esc(p.fontWeight)};line-height:${esc(p.lineHeight)};letter-spacing:${esc(p.letterSpacing)}px;padding:${sides(p, 'bp')};${p.bW > 0 ? `border:${esc(p.bW)}px solid ${esc(p.bColor)};` : ''}border-radius:${esc(p.rTL)}px ${esc(p.rTR)}px ${esc(p.rBR)}px ${esc(p.rBL)}px">${txt(esc(p.label), ctx)}</a></div>`
     }
     case 'image': {
+      if (!p.src) return placeholderTile(`Image${p.alt ? `: ${esc(p.alt)}` : ''}`, 160, Number(p.widthPct) || 100)
       const img = `<img class="im-${b.id}" src="${esc(p.src)}" alt="${esc(p.alt)}" style="display:inline-block;border:0;width:${esc(p.widthPct)}%;max-width:100%;height:auto;border-radius:${esc(p.radius)}px">`
       return `<div style="text-align:${esc(p.align)};font-size:0;line-height:0">${p.link ? `<a href="${url(p.link, ctx)}">${img}</a>` : img}</div>`
     }
     case 'products': {
       const list = pickProducts(p)
-      if (!list.length) return `<div style="text-align:center;color:#737373;font-size:13px;padding:16px">No products match (check stock or collection).</div>`
+      if (!list.length) {
+        // No Shopify products yet: labelled placeholder tiles so the layout is still visible. Audit warns before sending.
+        const n = Math.max(1, Number(p.perRow) || 1)
+        const w = 100 / n
+        return `<div style="font-size:0;text-align:center">${Array.from({ length: n }, () => `<div style="display:inline-block;vertical-align:top;box-sizing:border-box;width:${w}%;padding:6px">${placeholderTile('Product placeholder', 140, 100)}<div style="font-size:13px;color:#737373;padding-top:6px">Product name and price</div></div>`).join('')}</div>`
+      }
       const pct = 100 / Math.max(1, Number(p.perRow) || 1)
       const ratio = p.imageRatio === 'square' ? 'aspect-ratio:1/1;object-fit:cover;' : p.imageRatio === 'landscape' ? 'aspect-ratio:4/3;object-fit:cover;' : ''
       const cells = list.map((c) => {
@@ -113,6 +123,7 @@ function inner(b: Block, p: P, ctx: RenderCtx): string {
       return `<div style="font-size:0;text-align:${esc(p.align)}">${cells.join('')}</div>`
     }
     case 'video': {
+      if (!p.thumb) return placeholderTile('Video thumbnail', 180, Number(p.widthPct) || 100)
       const href = p.sourceType === 'upload' ? `https://video.mendeez.com/${esc(encodeURIComponent(p.fileName || 'video.mp4'))}` : url(p.url, ctx)
       const icon = p.playStyle === 'none' ? '' : `<span style="position:absolute;left:50%;top:50%;margin:-28px 0 0 -28px;width:56px;height:56px;line-height:56px;text-align:center;background:rgba(0,0,0,.65);color:#fff;font-size:22px;border-radius:${p.playStyle === 'square' ? '8px' : '50%'}">&#9654;</span>`
       return `<div style="text-align:${esc(p.align)};font-size:0"><a href="${href}" style="display:inline-block;position:relative;width:${esc(p.widthPct)}%;max-width:100%"><img class="im-${b.id}" src="${esc(p.thumb)}" alt="Play video" style="display:block;width:100%;height:auto;border:0;border-radius:${esc(p.radius)}px">${icon}</a></div>`

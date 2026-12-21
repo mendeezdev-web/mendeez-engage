@@ -3,7 +3,7 @@
 import { toast } from 'sonner'
 import type { Opt } from '@/components/app/simple-select'
 import { downloadCsv } from '@/lib/csv'
-import { fmtNum } from '@/data/mock'
+import { fmtNum } from '@/lib/format'
 import { getPool } from './pool'
 import type { Profile } from './pool'
 import { computeAudience } from './rules'

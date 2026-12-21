@@ -13,7 +13,7 @@ import { Label } from '@/components/ui/label'
 import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { fmtNum } from '@/data/mock'
+import { fmtNum } from '@/lib/format'
 import { CodeBlock, ConnectionBadge, FieldRow, Metric, MetricGrid, SettingCard, ToggleRow } from './shared'
 import { SimpleSelect } from '@/components/app/simple-select'
 
@@ -25,8 +25,8 @@ const timezones = [
 ]
 
 const warmupStages = [
-  { stage: 1, limit: 200, until: 50_000, done: true },
-  { stage: 2, limit: 300, until: 150_000, done: true },
+  { stage: 1, limit: 200, until: 50_000, done: false },
+  { stage: 2, limit: 300, until: 150_000, done: false },
   { stage: 3, limit: 500, until: 400_000, done: false },
   { stage: 4, limit: 1_000, until: 1_000_000, done: false },
   { stage: 5, limit: 2_000, until: 0, done: false },
@@ -56,7 +56,7 @@ export function SendingRulesSection() {
     toast.success('Sending rules saved')
   }
 
-  const sentSoFar = 220_000
+  const sentSoFar = 0
   const current = warmupStages.find((s) => sentSoFar < s.until) ?? warmupStages[warmupStages.length - 1]
   const remaining = current.until ? current.until - sentSoFar : 0
   const next = warmupStages[warmupStages.indexOf(current) + 1]
@@ -76,7 +76,7 @@ export function SendingRulesSection() {
             <Input id="cap-day" type="number" min={1} max={5} value={perDay} disabled={!capOn} onChange={(e) => setPerDay(Number(e.target.value))} />
           </FieldRow>
         </div>
-        <p className="text-xs text-muted-foreground">Currently {perDay} per day and {perWeek} per week. About {fmtNum(2_480)} sends were skipped by the cap in the last 7 days.</p>
+        <p className="text-xs text-muted-foreground">Currently {perDay} per day and {perWeek} per week.</p>
       </SettingCard>
 
       <SettingCard title="Quiet hours (do not disturb)" description="Marketing messages wait until quiet hours end. Transactional messages are not held." onSave={save}>
@@ -129,7 +129,7 @@ export function SendingRulesSection() {
           <Switch checked={warmupOn} onCheckedChange={setWarmupOn} />
         </ToggleRow>
         <MetricGrid>
-          <Metric label="Current limit">Up to {fmtNum(current.limit)} emails a minute</Metric>
+          <Metric label="Starting limit">Up to {fmtNum(current.limit)} emails a minute</Metric>
           {next && remaining > 0 && <Metric label="Next stage">{fmtNum(remaining)} more emails until {fmtNum(next.limit)} a minute</Metric>}
         </MetricGrid>
         <Table>
@@ -140,7 +140,7 @@ export function SendingRulesSection() {
                 <TableCell className="tabular-nums">{s.stage}</TableCell>
                 <TableCell>{fmtNum(s.limit)} / min</TableCell>
                 <TableCell>{s.until ? fmtNum(s.until) : 'Full speed'}</TableCell>
-                <TableCell>{s.stage === current.stage ? <Badge variant="info">Current</Badge> : s.done ? <Badge variant="success">Done</Badge> : <Badge variant="outline">Upcoming</Badge>}</TableCell>
+                <TableCell>{s.stage === current.stage ? <Badge variant="info">Current</Badge> : <Badge variant="outline">Upcoming</Badge>}</TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -158,9 +158,8 @@ export function TrackingLinksSection() {
   const [term, setTerm] = useState('')
   const [content, setContent] = useState('{variant}')
   const [auto, setAuto] = useState(true)
-  const [domain, setDomain] = useState('go.mendeez.com')
+  const [domain, setDomain] = useState('')
   const [shortenOn, setShortenOn] = useState(true)
-  const [domainStatus, setDomainStatus] = useState<'verified' | 'pending'>('verified')
 
   const slug = (v: string) => v.replace('{channel}', 'whatsapp').replace('{campaign_name}', 'winter-kurta-launch').replace('{send_date}', '2026-12-12').replace('{variant}', 'a')
   const preview = `https://mendeez.com/products/winter-embroidered-kurta?utm_source=${encodeURIComponent(slug(source))}&utm_medium=${encodeURIComponent(slug(medium))}&utm_campaign=${encodeURIComponent(slug(campaign))}${content ? `&utm_content=${encodeURIComponent(slug(content))}` : ''}${term ? `&utm_term=${encodeURIComponent(slug(term))}` : ''}`
@@ -189,17 +188,17 @@ export function TrackingLinksSection() {
       <SettingCard
         title="Link shortener"
         description="Links in SMS and WhatsApp are shortened and tracked for clicks."
-        action={<ConnectionBadge state={domainStatus === 'verified' ? 'connected' : 'pending'}>{domainStatus === 'verified' ? 'Verified' : 'Pending DNS'}</ConnectionBadge>}
+        action={<ConnectionBadge state="off">Not verified</ConnectionBadge>}
         onSave={() => toast.success('Shortener settings saved')}
       >
         <ToggleRow title="Shorten links automatically"><Switch checked={shortenOn} onCheckedChange={setShortenOn} /></ToggleRow>
         <FieldRow label="Shortener domain" htmlFor="short-domain" hint="Add a CNAME for this domain pointing to links.mendeez.workers.dev.">
           <div className="flex gap-2">
-            <Input id="short-domain" value={domain} disabled={!shortenOn} onChange={(e) => { setDomain(e.target.value); setDomainStatus('pending') }} />
-            <Button variant="outline" onClick={() => { setDomainStatus('verified'); toast.success('Domain verified') }}>Verify</Button>
+            <Input id="short-domain" placeholder="go.yourbrand.com" value={domain} disabled={!shortenOn} onChange={(e) => setDomain(e.target.value)} />
+            <Button variant="outline" onClick={() => toast.info('Domain checks run on the server once the DNS record is added.')}>Verify</Button>
           </div>
         </FieldRow>
-        <p className="text-xs text-muted-foreground">Example: https://{domain || 'go.mendeez.com'}/k7Fq2</p>
+        <p className="text-xs text-muted-foreground">Example: https://{domain || 'your-short-domain'}/abc123</p>
       </SettingCard>
     </div>
   )

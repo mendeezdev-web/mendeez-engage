@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { fmtRs } from '@/data/mock'
+import { fmtRs } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { catalog } from '../data'
 import { isValidEmail } from '../merge'
@@ -159,8 +159,12 @@ function ElView({ el, doc, values, setValues, interactive, act }: { el: PopupEl;
     case 'image':
       return (
         <div style={{ textAlign: p.align }}>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={p.src} alt={p.alt} className="inline-block h-auto max-w-full" style={{ width: `${p.widthPct}%`, borderRadius: p.radius }} />
+          {p.src ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={p.src} alt={p.alt} className="inline-block h-auto max-w-full" style={{ width: `${p.widthPct}%`, borderRadius: p.radius }} />
+          ) : (
+            <div className="mx-auto flex h-32 items-center justify-center border border-dashed bg-muted text-xs text-muted-foreground" style={{ width: `${p.widthPct}%`, borderRadius: p.radius }}>Image placeholder</div>
+          )}
         </div>
       )
     case 'button':
@@ -192,6 +196,12 @@ function ElView({ el, doc, values, setValues, interactive, act }: { el: PopupEl;
       const list = catalog.filter((c) => c.collection === p.collection && c.inStock).slice(0, p.count)
       return (
         <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(${p.perRow}, minmax(0,1fr))` }}>
+          {list.length === 0 && Array.from({ length: Math.max(1, Number(p.perRow) || 1) }, (_, i) => (
+            <div key={i} className="space-y-1 text-center text-xs">
+              <div className="flex aspect-[4/5] w-full items-center justify-center rounded-md border border-dashed bg-muted text-muted-foreground">Product placeholder</div>
+              <div className="text-muted-foreground">Product name and price</div>
+            </div>
+          ))}
           {list.map((c) => (
             <div key={c.id} className="space-y-1 text-center text-xs">
               {/* eslint-disable-next-line @next/next/no-img-element */}

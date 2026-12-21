@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import { TODAY } from '@/lib/dates'
 import { OPT_OUT_LINE, emptyDraft, scheduleLine, smsStats, validateSchedule, type CampaignDraft } from './data'
 
 const parts = (t: string) => smsStats(t, false).parts
+
+const iso = (n: number) => new Date(TODAY + n * 86_400_000).toISOString().slice(0, 10)
 
 describe('smsStats', () => {
   it('splits GSM text at 160/161 and 306/307', () => {
@@ -32,8 +35,8 @@ const draft = (type: CampaignDraft['type'], patch: Partial<CampaignDraft['schedu
 describe('schedule', () => {
   it('validates one-time dates', () => {
     expect(validateSchedule(draft('one-time')).date).toBeTruthy()
-    expect(validateSchedule(draft('one-time', { date: '2026-12-19' })).date).toMatch(/past/)
-    expect(validateSchedule(draft('one-time', { date: '2026-12-20' })).date).toBeUndefined()
+    expect(validateSchedule(draft('one-time', { date: iso(-1) })).date).toMatch(/past/)
+    expect(validateSchedule(draft('one-time', { date: iso(0) })).date).toBeUndefined()
   })
   it('scheduleLine never says Invalid date', () => {
     for (const type of ['one-time', 'periodic', 'event'] as const) {

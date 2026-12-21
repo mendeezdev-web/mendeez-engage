@@ -24,7 +24,7 @@ export function PreviewDialog({ doc, open, onOpenChange, testList, setTestList }
   const [device, setDevice] = useState('desktop')
   const [view, setView] = useState('email')
   const [profile, setProfile] = useState('sample')
-  const [custom, setCustom] = useState<Record<string, string>>({ name: 'Zara Sheikh', city: 'Karachi', order_number: 'MD-20001', discount_code: 'ZARA15' })
+  const [custom, setCustom] = useState<Record<string, string>>({})
   const [checked, setChecked] = useState<string[]>([testList[0]].filter(Boolean))
   const [extra, setExtra] = useState('')
   const [sent, setSent] = useState<{ to: string[]; subject: string }[]>([])
@@ -76,7 +76,7 @@ export function PreviewDialog({ doc, open, onOpenChange, testList, setTestList }
               <Tabs value={view} onValueChange={(v) => v && setView(v)}><TabsList><TabsTrigger value="email">Email</TabsTrigger><TabsTrigger value="inbox">Inbox</TabsTrigger></TabsList></Tabs>
               <SegField aria-label="Preview width" value={device} onChange={setDevice} options={[{ value: 'desktop', label: <><Monitor /> Desktop</> }, { value: 'mobile', label: <><Smartphone /> Mobile</> }]} />
               <div className="ml-auto w-56">
-                <SelectField aria-label="Fill personalisation with" size="sm" value={profile} onChange={setProfile} options={[{ value: 'sample', label: 'Sample values' }, { value: 'custom', label: 'Enter my own values' }, ...customers.map((c) => ({ value: c.id, label: `Profile: ${c.name}` }))]} />
+                <SelectField aria-label="Fill personalisation with" size="sm" value={profile} onChange={setProfile} options={[{ value: 'sample', label: 'Placeholder values' }, { value: 'custom', label: 'Enter my own values' }, ...customers.map((c) => ({ value: c.id, label: `Profile: ${c.name}` }))]} />
               </div>
             </div>
             {profile === 'custom' && (

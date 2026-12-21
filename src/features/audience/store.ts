@@ -2,7 +2,7 @@
 
 // Tiny in-memory stores shared by the audience pages (saved segments, merge log, upload history).
 import { useSyncExternalStore } from 'react'
-import { segments as mockSegments } from '@/data/mock'
+import { segments as mockSegments } from '@/data/collections'
 import { clearAudienceCache, computeAudience, registerSegments, attr, ev } from './rules'
 import type { Audience, Rule } from './rules'
 import { buildTimeline, getProfile } from './pool'
@@ -55,19 +55,20 @@ const initialDefs: SegmentDef[] = mockSegments.map((s) => ({
   updatedAt: s.updatedAt, trend: s.trend, createdBy: 'System',
 }))
 
+const nowStamp = () => { const d = new Date(), p = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}` }
+
 registerSegments(initialDefs)
 export const segmentStore = createStore<SegmentDef[]>(initialDefs)
 export const useSegmentDefs = () => useStore(segmentStore)
 
 export function saveSegment(def: Omit<SegmentDef, 'id' | 'updatedAt' | 'trend' | 'createdBy'> & { id?: string }): SegmentDef {
-  const size = computeAudience(def.rules).total
   const id = def.id ?? `u${Date.now().toString(36)}`
   const existing = segmentStore.get().find((s) => s.id === id)
   const saved: SegmentDef = {
     ...def, id,
-    updatedAt: '2026-12-20',
-    trend: genTrend(size, id),
-    createdBy: existing?.createdBy ?? 'Sameer',
+    updatedAt: new Date().toISOString().slice(0, 10),
+    trend: [],
+    createdBy: existing?.createdBy ?? 'You',
   }
   segmentStore.set((list) => (existing ? list.map((s) => (s.id === id ? saved : s)) : [...list, saved]))
   registerSegments(segmentStore.get())
@@ -79,26 +80,10 @@ export function deleteSegment(id: string) {
   registerSegments(segmentStore.get())
 }
 
-export function genTrend(size: number, seed: string): number[] {
-  let h = 0
-  for (const ch of seed) h = (h * 31 + ch.charCodeAt(0)) | 0
-  const f = [0.8, 0.85, 0.89, 0.93, 0.97, 1]
-  return f.map((x, i) => {
-    h = (Math.imul(h, 1103515245) + 12345) | 0
-    const noise = ((h >>> 8) % 400) / 10000 - 0.02
-    return i === f.length - 1 ? size : Math.round(size * (x + noise))
-  })
-}
-
 export interface SegmentStats extends Audience { trend: number[] }
 export function segmentStats(def: SegmentDef): SegmentStats {
-  const a = computeAudience(def.rules)
-  let trend = def.trend
-  if (def.prebuilt) {
-    const last = trend[trend.length - 1] || 1
-    trend = trend.map((v, i) => (i === trend.length - 1 ? a.total : Math.round((v / last) * a.total)))
-  }
-  return { ...a, trend }
+  // Size history is not recorded yet, so the trend stays empty until real snapshots exist.
+  return { ...computeAudience(def.rules), trend: def.trend }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -147,8 +132,8 @@ export function mergeProfiles(rec: Omit<MergeRecord, 'id' | 'at' | 'by'>) {
   })
   sec.mergedInto = rec.primaryId
   clearAudienceCache()
-  const at = `2026-12-20 ${new Date().toTimeString().slice(0, 5)}`
-  mergeStore.set((l) => [{ ...rec, id: `m${l.length + 1}`, at, by: 'Sameer' }, ...l])
+  const at = nowStamp()
+  mergeStore.set((l) => [{ ...rec, id: `m${l.length + 1}`, at, by: 'You' }, ...l])
 }
 
 /** Opt-outs win: the merged customer is opted in on a channel only if both profiles are. */
@@ -188,13 +173,7 @@ export interface UploadRecord {
   source: string
   status: 'completed' | 'completed with errors'
 }
-export const uploadStore = createStore<UploadRecord[]>([
-  { id: 'u5', file: 'eid_outlet_signups_dec.csv', by: 'Hira', at: '2026-12-16 15:20', rows: 1240, created: 1011, updated: 148, skipped: 61, errors: 20, source: 'Outlet sign-up', status: 'completed with errors' },
-  { id: 'u4', file: 'gulberg_outlet_customers.xlsx', by: 'Sameer', at: '2026-12-02 11:05', rows: 860, created: 702, updated: 0, skipped: 158, errors: 0, source: 'GTECH export', status: 'completed' },
-  { id: 'u3', file: 'ramadan_giveaway_entries.csv', by: 'Hira', at: '2026-11-18 18:42', rows: 5120, created: 4390, updated: 520, skipped: 0, errors: 210, source: 'Giveaway', status: 'completed with errors' },
-  { id: 'u2', file: 'old_crm_export_2023.csv', by: 'Sameer', at: '2026-10-05 09:31', rows: 18340, created: 12980, updated: 4102, skipped: 0, errors: 1258, source: 'Old CRM', status: 'completed with errors' },
-  { id: 'u1', file: 'karachi_expo_leads.csv', by: 'Hira', at: '2026-09-12 20:10', rows: 640, created: 628, updated: 0, skipped: 0, errors: 12, source: 'Expo', status: 'completed with errors' },
-])
+export const uploadStore = createStore<UploadRecord[]>([])
 export const useUploads = () => useStore(uploadStore)
 
 // ---------------------------------------------------------------------------------------------
@@ -202,5 +181,5 @@ export const useUploads = () => useStore(uploadStore)
 export interface ExportLogEntry { id: string; what: string; rows: number; at: string; by: string }
 export const exportStore = createStore<ExportLogEntry[]>([])
 export function logExport(what: string, rows: number) {
-  exportStore.set((l) => [{ id: `x${l.length + 1}`, what, rows, at: `2026-12-20 ${new Date().toTimeString().slice(0, 5)}`, by: 'Sameer' }, ...l])
+  exportStore.set((l) => [{ id: `x${l.length + 1}`, what, rows, at: nowStamp(), by: 'You' }, ...l])
 }

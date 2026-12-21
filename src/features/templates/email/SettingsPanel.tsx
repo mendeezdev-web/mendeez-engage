@@ -15,7 +15,7 @@ import { Separator } from '@/components/ui/separator'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { catalog, collections } from '../data'
-import { SwitchRow } from '../chrome'
+import { ConnectShopify, SwitchRow } from '../chrome'
 import { ColorField, FONTS, Field, MergeTagMenu, NumField, SegField, SelectField, SliderField } from '../ui'
 import { useEditorEnv } from './context'
 import { ImagePicker } from './ImagePicker'
@@ -315,7 +315,7 @@ function FieldView({ f, acc, onSaveTimer }: { f: F; acc: Acc; onSaveTimer?: () =
           {!acc.mobile && (
             <>
               <Field label="Source"><SegField value={String(p.source)} options={[{ value: 'selected', label: 'Selected products' }, { value: 'collection', label: 'Collection' }]} onChange={(x) => acc.set('source', x)} /></Field>
-              {p.source === 'selected' ? (
+              {!catalog.length ? <ConnectShopify /> : p.source === 'selected' ? (
                 <>
                   <Field label="Search Shopify by name or SKU"><Input placeholder="Search products" value={search} onChange={(e) => setSearch(e.target.value)} /></Field>
                   <div className="max-h-40 space-y-1 overflow-y-auto rounded-lg border p-1.5">

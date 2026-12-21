@@ -23,7 +23,7 @@ import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { fmtNum } from '@/data/mock'
+import { fmtNum, fmtPct } from '@/lib/format'
 import { POOL_SIZE } from './pool'
 import { RuleEditor } from './RuleEditor'
 import type { EditorSection } from './RuleEditor'
@@ -66,6 +66,9 @@ export default function SegmentBuilderPage() {
     return (
       <div>
         <PageHeader title="Segment not found" description="This segment may have been deleted." actions={<Button variant="outline" nativeButton={false} render={<Link href="/audience/segments" />}><ArrowLeft />All segments</Button>} />
+        <SectionCard>
+          <EmptyState title="Segment not found" description="No segment has this ID. Open the segment list to pick one." action={<Button nativeButton={false} render={<Link href="/audience/segments" />}>Go to segments</Button>} />
+        </SectionCard>
       </div>
     )
   }
@@ -308,7 +311,7 @@ function Builder({ existing, defs }: { existing?: SegmentDef; defs: SegmentDef[]
               <div>
                 <p className="text-xs text-muted-foreground">Total audience</p>
                 <p className="text-2xl font-semibold tabular-nums">{rules.length ? fmtNum(total) : '—'}</p>
-                {rules.length > 0 && <p className="text-xs text-muted-foreground tabular-nums">{((total / POOL_SIZE) * 100).toFixed(1)}% of {fmtNum(POOL_SIZE)} profiles</p>}
+                {rules.length > 0 && <p className="text-xs text-muted-foreground tabular-nums">{fmtPct(total, POOL_SIZE)} of {fmtNum(POOL_SIZE)} profiles</p>}
               </div>
               <div className="divide-y border-y" role="list" aria-label="Reachable customers by channel">
                 {reachRows.map((c) => (
@@ -319,8 +322,9 @@ function Builder({ existing, defs }: { existing?: SegmentDef; defs: SegmentDef[]
                   </div>
                 ))}
               </div>
-              {rules.length > 0 && total === 0 && <p className="text-sm text-muted-foreground">No customers match these rules. Try removing a rule or switching And to Or.</p>}
-              {stats && (
+              {POOL_SIZE === 0 && <p className="text-sm text-muted-foreground">No customers yet, so every count is 0. <Link className="underline" href="/audience/upload">Import a CSV</Link> or <Link className="underline" href="/settings/store">connect Shopify</Link>.</p>}
+              {POOL_SIZE > 0 && rules.length > 0 && total === 0 && <p className="text-sm text-muted-foreground">No customers match these rules. Try removing a rule or switching And to Or.</p>}
+              {stats && stats.trend.length > 1 && (
                 <div className="flex items-center justify-between gap-4">
                   <div>
                     <p className="text-sm font-medium">Size over time</p>

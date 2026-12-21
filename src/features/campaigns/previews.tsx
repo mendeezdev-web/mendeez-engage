@@ -5,7 +5,6 @@ import { Logo, LogoMark } from '@/components/app/logo'
 import { PhoneMockup } from '@/components/app/phone-mockup'
 import { Globe, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { products } from '@/data/mock'
 import type { Channel, Template } from '@/data/types'
 import { cn } from '@/lib/utils'
 import { urduProps } from './kit'
@@ -16,7 +15,6 @@ import {
 export function EmailPreview({ fromName, fromLocal, subject, preheader, template, test }: {
   fromName: string; fromLocal: string; subject: string; preheader: string; template?: Template; test?: boolean
 }) {
-  const product = products[0]
   const heading = template?.subject ?? template?.name ?? 'Your email heading'
   return (
     <div className="space-y-3">
@@ -34,9 +32,8 @@ export function EmailPreview({ fromName, fromLocal, subject, preheader, template
         <div className="space-y-3 p-5 text-center">
           <h3 className="text-lg font-semibold">{fillMergeTags(heading)}</h3>
           <p className="text-sm text-muted-foreground">{fillMergeTags(template?.preview ?? 'Your message content appears here.')}</p>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={product.image} alt={product.title} className="mx-auto h-40 w-32 rounded-md object-cover" />
-          <p className="text-sm font-medium">{product.title}</p>
+          <div className="mx-auto flex h-40 w-32 items-center justify-center rounded-md border border-dashed text-xs text-muted-foreground">Product image</div>
+          <p className="text-sm font-medium text-muted-foreground">Product name</p>
           <Button size="sm" tabIndex={-1}>Shop now</Button>
         </div>
         <div className="border-t bg-muted px-4 py-3 text-center text-xs text-muted-foreground">
@@ -150,7 +147,7 @@ export function PopupPreview({ template, format, headline }: { template?: Templa
           <span className="mt-2 inline-block rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground">Send my code</span>
         </div>
       )}
-      {teaser && <div className="absolute right-0 top-1/2 -translate-y-1/2 rounded-l-md bg-primary px-2 py-3 text-xs font-medium text-primary-foreground [writing-mode:vertical-rl]">10% off</div>}
+      {teaser && <div className="absolute right-0 top-1/2 -translate-y-1/2 rounded-l-md bg-primary px-2 py-3 text-xs font-medium text-primary-foreground [writing-mode:vertical-rl]">{'{{discount_code}}'}</div>}
     </div>
   )
 }

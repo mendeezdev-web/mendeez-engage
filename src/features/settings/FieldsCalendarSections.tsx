@@ -9,7 +9,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { events as eventDefs, fmtNum } from '@/data/mock'
+import { events as eventDefs } from '@/data/collections'
+import { fmtNum } from '@/lib/format'
 import { SettingCard } from './shared'
 import { SimpleSelect } from '@/components/app/simple-select'
 import { TODAY } from '@/lib/dates'
@@ -23,15 +24,8 @@ const fieldTypes = [
 ]
 
 export function CustomFieldsSection() {
-  const [fields, setFields] = useState<CustomField[]>([
-    { id: 'f1', key: 'preferred_size', label: 'Preferred size', type: 'text', used: 18_400 },
-    { id: 'f2', key: 'outlet_visited', label: 'Outlet visited', type: 'text', used: 31_000 },
-    { id: 'f3', key: 'feedback_score', label: 'Feedback score', type: 'number', used: 2_150 },
-  ])
-  const [events, setEvents] = useState<CustomEvent[]>([
-    { id: 'e1', name: 'Chatbot Lead Captured', props: 'channel, intent', source: 'API (chatbot)', count: 3_210 },
-    { id: 'e2', name: 'Outlet Visit', props: 'outlet, amount', source: 'API (GTECH)', count: 7_460 },
-  ])
+  const [fields, setFields] = useState<CustomField[]>([])
+  const [events, setEvents] = useState<CustomEvent[]>([])
   const [fLabel, setFLabel] = useState('')
   const [fType, setFType] = useState('text')
   const [fErr, setFErr] = useState<string>()
@@ -131,7 +125,6 @@ export function CalendarSection() {
     { id: 'o7', name: 'Eid ul-Adha', date: '2027-05-16', show: true, custom: false },
     { id: 'o8', name: '11.11 Sale', date: '2027-11-11', show: true, custom: false },
     { id: 'o9', name: 'White Friday', date: '2027-11-26', show: true, custom: false },
-    { id: 'o10', name: 'Outlet anniversary sale', date: '2027-01-15', show: true, custom: true },
   ])
   const [name, setName] = useState('')
   const [date, setDate] = useState('')

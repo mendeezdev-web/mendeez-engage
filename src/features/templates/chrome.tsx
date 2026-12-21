@@ -2,13 +2,17 @@
 
 // Small presentation helpers local to the template studio (library, designers, builders).
 // Composed only from shadcn primitives and theme tokens.
-import { useId, type ReactNode } from 'react'
-import { Check, TriangleAlert } from 'lucide-react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
+import Link from 'next/link'
+import { Check, ShoppingBag, TriangleAlert } from 'lucide-react'
+import { EmptyState } from '@/components/app/empty-state'
+import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
+import { isKnownTemplate } from './store'
 
 const ARABIC_SCRIPT = /[\u0600-\u06FF]/
 
@@ -71,4 +75,26 @@ export function EditorSkeleton() {
       <Skeleton className="hidden h-[560px] xl:block" />
     </div>
   )
+}
+
+/** Shown wherever a picker needs Shopify products and none are connected yet. */
+export function ConnectShopify({ className }: { className?: string }) {
+  return (
+    <EmptyState
+      icon={ShoppingBag}
+      title="Connect Shopify to pick products"
+      description="Products and collections come from your store. Until it is connected, product blocks show a labelled placeholder."
+      action={<Button size="sm" nativeButton={false} render={<Link href="/settings/store" />}>Connect Shopify</Button>}
+      className={cn('py-6', className)}
+    />
+  )
+}
+
+/** Renders the designer only for a template that exists; unknown or deleted ids get a not-found state. Reads storage after mount. */
+export function TemplateGate({ id, children }: { id: string; children: ReactNode }) {
+  const [known, setKnown] = useState<boolean | null>(null)
+  useEffect(() => { setKnown(isKnownTemplate(id)) }, [id])
+  if (known === null) return <Skeleton className="h-96 w-full" />
+  if (!known) return <EmptyState title="Template not found" description="It may have been deleted, or the link is wrong." action={<Button nativeButton={false} render={<Link href="/templates" />}>Back to templates</Button>} />
+  return <>{children}</>
 }

@@ -1,9 +1,9 @@
-// Mock "AI" for the segment builder: a keyword interpreter that turns plain words into real rules.
+// Rule-based "AI" for the segment builder: a keyword interpreter that turns plain words into real rules.
 // Counts always come from evaluating the rules against the customer base (never estimated).
 import { CATEGORIES, CITIES, POOL_SIZE } from './pool'
 import { attr, computeAudience, ev, rid, ruleText } from './rules'
 import type { Audience, EventRule, Rule } from './rules'
-import { fmtNum } from '@/data/mock'
+import { fmtNum } from '@/lib/format'
 
 export interface Suggestion { label: string; rule: Rule; count: number }
 export interface AiReply {
@@ -166,7 +166,9 @@ export function interpret(input: string, current: Rule[]): AiReply {
   steps.push(`Counted ${fmtNum(audience.total)} matching customers and checked consent on each channel`)
 
   const desc = merged.map((r) => ruleText(r)).join(' AND ')
-  const text = audience.total === 0
+  const text = POOL_SIZE === 0
+    ? `I built this audience: ${desc}. There are no customers yet, so the count is 0. Import a CSV or connect Shopify and it will fill in.`
+    : audience.total === 0
     ? `I built this audience: ${desc}. No customers match right now. You could loosen a rule or remove a chip.`
     : `I built ${merged.length} rule${merged.length > 1 ? 's' : ''}: ${desc}. That matches ${fmtNum(audience.total)} customers (counted exactly from your customer data). Reachable: Email ${fmtNum(audience.reach.email)}, SMS ${fmtNum(audience.reach.sms)}, WhatsApp ${fmtNum(audience.reach.whatsapp)}.`
   return { rules: merged, steps, text, audience, suggestions: narrowSuggestions(merged, audience.total) }

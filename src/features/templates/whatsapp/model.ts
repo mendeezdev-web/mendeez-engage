@@ -23,18 +23,18 @@ export const VAR_FIELDS = [
 ]
 
 export function blankWa(): WaTemplate {
-  return { name: 'new_template', category: 'marketing', language: 'English', header: { type: 'none', text: '', url: '', filename: '' }, body: 'Hi {{1}}, our new collection is here. Use code {{2}} to get 10% off your next order.', footer: 'Reply STOP to unsubscribe', buttons: [{ id: 'b1', type: 'link', label: 'Shop now', value: 'https://mendeez.com/collections/new' }], vars: {}, status: 'draft' }
+  return { name: 'new_template', category: 'marketing', language: 'English', header: { type: 'none', text: '', url: '', filename: '' }, body: 'Hi {{1}}, our new collection is here. Use code {{2}} on your next order.', footer: 'Reply STOP to unsubscribe', buttons: [{ id: 'b1', type: 'link', label: 'Shop now', value: 'https://mendeez.com/collections/new' }], vars: {}, status: 'draft' }
 }
 
 const v = (field: string, fallback: string) => ({ field, fallback })
 export function waForTemplate(id: string): WaTemplate {
   const b = blankWa()
   switch (id) {
-    case 'tp1': return { ...b, name: 'cod_order_confirmation', category: 'utility', body: 'Hi {{1}}, please confirm your order {{2}} for Rs {{3}}. Reply with a button below to confirm or cancel.', footer: '', buttons: [{ id: 'q1', type: 'quick', label: 'Confirm order', value: '' }, { id: 'q2', type: 'quick', label: 'Cancel order', value: '' }], vars: { 1: v('first_name', 'there'), 2: v('order_number', 'your order'), 3: v('order_total', '0') }, status: 'approved' }
-    case 'tp2': return { ...b, name: 'winter_launch', header: { type: 'image', text: '', url: 'https://placehold.co/800x420/e5e5e5/525252?text=Winter+Launch', filename: '' }, body: 'Our new winter kurta collection is here. Enjoy 15% off for 5 days with code {{1}}. Tap below to shop.', vars: { 1: v('discount_code', 'WINTER15') }, status: 'pending', submittedAt: '2026-12-10 11:20' }
-    case 'tp3': return { ...b, name: 'order_shipped_ur', category: 'utility', language: 'Urdu', body: 'آپ کا آرڈر روانہ کر دیا گیا ہے {{1}}', footer: '', buttons: [{ id: 'l1', type: 'link', label: 'ٹریک کریں', value: 'https://mendeez.com/track' }], vars: { 1: v('tracking_link', 'https://mendeez.com/track') }, status: 'rejected', rejectionReason: 'Rejected by Meta: the template category does not match its content, and the body ends with a variable. Add text after the variable and review the category.', submittedAt: '2026-10-20 09:05' }
-    case 'tp13': return { ...b, name: 'birthday_wish', body: 'Happy birthday {{1}}! Here is a gift from Mendeez: use code {{2}} for 20% off this week.', vars: { 1: v('first_name', 'friend'), 2: v('discount_code', 'BDAY20') }, status: 'approved' }
-    case 'tp14': return { ...b, name: 'cart_reminder_ur', language: 'Urdu', body: 'آپ کی کارٹ آپ کا انتظار کر رہی ہے، {{1}}۔ ابھی آرڈر مکمل کریں۔', vars: { 1: v('first_name', 'دوست') }, buttons: [{ id: 'l1', type: 'link', label: 'کارٹ دیکھیں', value: 'https://mendeez.com/cart' }], status: 'pending', submittedAt: '2026-12-14 16:40' }
+    case 'tp1': return { ...b, name: 'cod_order_confirmation', category: 'utility', body: 'Hi {{1}}, please confirm your order {{2}}. Reply with a button below to confirm or cancel.', footer: '', buttons: [{ id: 'q1', type: 'quick', label: 'Confirm order', value: '' }, { id: 'q2', type: 'quick', label: 'Cancel order', value: '' }], vars: { 1: v('first_name', 'there'), 2: v('order_number', 'your order') } }
+    case 'tp2': return { ...b, name: 'new_collection_launch', body: 'Our new collection is here. Use code {{1}} at checkout. Tap below to shop.', vars: { 1: v('discount_code', 'your code') } }
+    case 'tp3': return { ...b, name: 'order_shipped_ur', category: 'utility', language: 'Urdu', body: 'آپ کا آرڈر روانہ کر دیا گیا ہے {{1}}', footer: '', buttons: [{ id: 'l1', type: 'link', label: 'ٹریک کریں', value: 'https://mendeez.com/track' }], vars: { 1: v('tracking_link', 'https://mendeez.com/track') } }
+    case 'tp13': return { ...b, name: 'birthday_wish', body: 'Happy birthday {{1}}! Here is a gift from Mendeez: use code {{2}} on your next order.', vars: { 1: v('first_name', 'friend'), 2: v('discount_code', 'your code') } }
+    case 'tp14': return { ...b, name: 'cart_reminder_ur', language: 'Urdu', body: 'آپ کی کارٹ آپ کا انتظار کر رہی ہے، {{1}}۔ ابھی آرڈر مکمل کریں۔', vars: { 1: v('first_name', 'دوست') }, buttons: [{ id: 'l1', type: 'link', label: 'کارٹ دیکھیں', value: 'https://mendeez.com/cart' }] }
     default: return b
   }
 }

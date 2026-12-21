@@ -1,5 +1,6 @@
 "use client"
 
+import { TODAY } from '@/lib/dates'
 import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { RefreshCw } from 'lucide-react'
@@ -15,7 +16,8 @@ import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { fmtNum, segments } from '@/data/mock'
+import { segments } from '@/data/collections'
+import { fmtNum } from '@/lib/format'
 import type { Channel } from '@/data/types'
 import { RULE_DEFAULTS } from '@/data/rates'
 import { interpret, suggestName } from '@/features/audience/ai'
@@ -56,11 +58,12 @@ function writeDraft(launch: string, tone: (typeof tones)[number], channel: Chann
   return channel === 'push' ? `We have something new for you: ${short}` : `Hi {{name}}, we have something new for you: ${short}. Take a look and let us know what you think {{link}}`
 }
 
+const dayISO = (n: number) => new Date(TODAY + n * 86_400_000).toISOString().slice(0, 10)
 const SEND_TIMES: Record<string, { date: string; time: string; smart: boolean }> = {
-  'Today 7:00 PM': { date: '2026-12-20', time: '19:00', smart: false },
-  'Tomorrow 12:00 PM': { date: '2026-12-21', time: '12:00', smart: false },
-  'Tomorrow 7:00 PM': { date: '2026-12-21', time: '19:00', smart: false },
-  'Smart Send (best time per customer)': { date: '2026-12-21', time: '19:00', smart: true },
+  'Today 7:00 PM': { date: dayISO(0), time: '19:00', smart: false },
+  'Tomorrow 12:00 PM': { date: dayISO(1), time: '12:00', smart: false },
+  'Tomorrow 7:00 PM': { date: dayISO(1), time: '19:00', smart: false },
+  'Smart Send (best time per customer)': { date: dayISO(1), time: '19:00', smart: true },
 }
 const looksLikeFlow = (t: string) => /abandon|after (an? )?(order|purchase)|welcome|win.?back|journey|flow|every time|when (a )?customer|automatic/i.test(t)
 

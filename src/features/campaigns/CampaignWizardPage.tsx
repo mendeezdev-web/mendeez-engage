@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { Campaign, CampaignType, Channel } from '@/data/types'
+import { TODAY_ISO } from '@/lib/dates'
 import {
   STEPS, campaignActions, draftStore, emptyDraft, triggerLabel, getSegment, newCampaignId, reachFor, typeMeta, validateStep, fmtTime,
   useCampaigns, useCustomSegments, type CampaignDraft, type Errors,
@@ -126,8 +127,8 @@ function Wizard({ channel }: { channel: Channel }) {
       type: (draft.type ?? 'one-time') as CampaignType,
       status,
       sendAt,
-      createdBy: editing?.createdBy ?? 'Sameer',
-      createdAt: editing?.createdAt ?? '2026-12-20',
+      createdBy: editing?.createdBy ?? 'You',
+      createdAt: editing?.createdAt ?? TODAY_ISO,
       segmentId: draft.segment.segmentId,
       audience,
       sent: editing?.sent ?? 0, delivered: editing?.delivered ?? 0, opened: editing?.opened ?? 0, clicked: editing?.clicked ?? 0,

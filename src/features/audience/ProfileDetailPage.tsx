@@ -22,7 +22,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { fmtNum, fmtRs } from '@/data/mock'
+import { fmtNum, fmtRs } from '@/lib/format'
+import { SectionCard } from '@/components/app/section-card'
 import type { Channel } from '@/data/types'
 import { fmtDate, getPool, getProfile, phoneDigits, receivedMessages } from './pool'
 import type { Profile } from './pool'
@@ -42,6 +43,9 @@ export default function ProfileDetailPage() {
     return (
       <div>
         <PageHeader title="Customer not found" description="This profile does not exist or was removed." actions={<Button variant="outline" nativeButton={false} render={<Link href="/audience/profiles" />}><ArrowLeft />All profiles</Button>} />
+        <SectionCard>
+          <EmptyState title="Customer not found" description="No customer has this ID. Open the profiles list to find them." action={<Button nativeButton={false} render={<Link href="/audience/profiles" />}>Go to profiles</Button>} />
+        </SectionCard>
       </div>
     )
   }

@@ -3,7 +3,7 @@ import { MESSAGE_COST, RULE_DEFAULTS } from '@/data/rates'
 import { useMemo, useSyncExternalStore } from 'react'
 import { segmentStats, useSegmentDefs } from '@/features/audience/store'
 import { ruleText as audienceRuleText } from '@/features/audience/rules'
-import { campaigns as seedCampaigns, segments as seedSegments, templates as seedTemplates } from '@/data/mock'
+import { segments as seedSegments, templates as seedTemplates } from '@/data/collections'
 import type { Campaign, CampaignStatus, CampaignType, Channel, Segment, Template } from '@/data/types'
 import { TODAY_ISO } from '@/lib/dates'
 
@@ -62,7 +62,6 @@ export const SENDER_ID = 'MENDEEZ'
 export const OPT_OUT_LINE = 'Reply STOP to unsubscribe'
 export const EMAIL_DOMAIN = '@mendeez.com'
 
-export const WARMUP = { stage: 'Stage 2 of 5', label: 'Almost full speed', perMinute: 200, nextPerMinute: 300, remaining: 392_486 }
 
 /* ------------------------------------------------------------------ SMS helpers */
 
@@ -234,16 +233,16 @@ export function reachLabel(channel: Channel): string {
 }
 
 export const extraTemplates: Template[] = [
-  { id: 'tp7', name: 'Back in Stock', channel: 'whatsapp', folder: 'Campaigns', language: 'English', status: 'approved', preview: 'Hi {{name}}, {{last_product}} is back in stock. Shop now: {{link}}', updatedAt: '2026-12-05' },
-  { id: 'tp8', name: 'Eid Collection', channel: 'whatsapp', folder: 'Campaigns', language: 'English', status: 'approved', preview: 'Eid Mubarak {{name}}! Our festive collection is live with {{discount_code}} for 10% off.', updatedAt: '2026-12-08' },
-  { id: 'tp9', name: 'Winter Sale', channel: 'email', folder: 'Campaigns', language: 'English', subject: 'Winter sale: up to 40% off', preview: 'Warm picks for every wardrobe', updatedAt: '2026-12-01' },
-  { id: 'tp10', name: 'Welcome Series 1', channel: 'email', folder: 'Journeys', language: 'English', subject: 'Welcome to Mendeez, {{name}}', preview: 'Here is 10% off your first order', updatedAt: '2026-11-12' },
-  { id: 'tp11', name: 'Flash Sale 24h', channel: 'sms', folder: 'Campaigns', language: 'English', preview: 'MENDEEZ: Flash sale ends tonight! Use {{discount_code}} at {{link}} Reply STOP to unsubscribe', updatedAt: '2026-11-25' },
+  { id: 'tp7', name: 'Back in Stock', channel: 'whatsapp', folder: 'Campaigns', language: 'English', preview: 'Hi {{name}}, {{last_product}} is back in stock. Shop now: {{link}}', updatedAt: '2026-12-05' },
+  { id: 'tp8', name: 'Festive Collection', channel: 'whatsapp', folder: 'Campaigns', language: 'English', preview: 'Hi {{name}}, our festive collection is live. Use {{discount_code}} at checkout: {{link}}', updatedAt: '2026-12-08' },
+  { id: 'tp9', name: 'Seasonal Sale', channel: 'email', folder: 'Campaigns', language: 'English', subject: 'Our seasonal sale is on, {{name}}', preview: 'Picks for every wardrobe', updatedAt: '2026-12-01' },
+  { id: 'tp10', name: 'Welcome Series 1', channel: 'email', folder: 'Journeys', language: 'English', subject: 'Welcome to Mendeez, {{name}}', preview: 'Here is {{discount_code}} for your first order', updatedAt: '2026-11-12' },
+  { id: 'tp11', name: 'Flash Sale', channel: 'sms', folder: 'Campaigns', language: 'English', preview: 'MENDEEZ: Flash sale ends tonight! Use {{discount_code}} at {{link}} Reply STOP to unsubscribe', updatedAt: '2026-11-25' },
   { id: 'tp12', name: 'Roman Urdu Offer', channel: 'sms', folder: 'Campaigns', language: 'English', preview: 'Assalam o Alaikum {{name}}, naye winter kurtay aa gaye hain. Abhi order karein {{link}}', updatedAt: '2026-11-30' },
   { id: 'tp13', name: 'Urdu Offer', channel: 'sms', folder: 'Campaigns', language: 'Urdu', preview: 'سردیوں کی نئی کلیکشن آ گئی ہے۔ ابھی آرڈر کریں {{link}}', updatedAt: '2026-11-30' },
-  { id: 'tp14', name: 'New Arrivals Push', channel: 'push', folder: 'Campaigns', language: 'English', preview: 'New arrivals are here: shop the winter collection', updatedAt: '2026-12-02' },
+  { id: 'tp14', name: 'New Arrivals Push', channel: 'push', folder: 'Campaigns', language: 'English', preview: 'New arrivals are here: shop the latest collection', updatedAt: '2026-12-02' },
   { id: 'tp15', name: 'Cart Reminder Push', channel: 'push', folder: 'Journeys', language: 'English', preview: 'You left something in your cart', updatedAt: '2026-11-28' },
-  { id: 'tp16', name: 'Exit Intent 15%', channel: 'popup', folder: 'Acquisition', language: 'English', preview: 'Wait! Take 15% off before you go', updatedAt: '2026-11-15' },
+  { id: 'tp16', name: 'Exit Intent Offer', channel: 'popup', folder: 'Acquisition', language: 'English', preview: 'Wait! Use {{discount_code}} before you go', updatedAt: '2026-11-15' },
   { id: 'tp17', name: 'Slide-in Newsletter', channel: 'popup', folder: 'Acquisition', language: 'English', preview: 'Join the list for early access to sales', updatedAt: '2026-11-18' },
 ]
 
@@ -296,7 +295,7 @@ export function fmtTime(s: string): string {
   return `${hh}:${String(m).padStart(2, '0')} ${ap}`
 }
 
-/** Formats "2026-12-22 18:55" style mock send times, or passes through plain text like "Every Friday 6:00 PM". */
+/** Formats "2026-12-22 18:55" style send times, or passes through plain text like "Every Friday 6:00 PM". */
 export function fmtSendAt(s?: string): string {
   if (!s) return ''
   const m = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})$/.exec(s)
@@ -480,7 +479,7 @@ export function costEstimate(d: CampaignDraft, audience: number): number {
 /* ------------------------------------------------------------------ store */
 
 type Listener = () => void
-let store: Campaign[] = seedCampaigns
+let store: Campaign[] = []
 let idCounter = 0
 let segmentStore: Segment[] = []
 const listeners = new Set<Listener>()
@@ -488,7 +487,7 @@ const emit = () => listeners.forEach((l) => l())
 const subscribe = (l: Listener) => { listeners.add(l); return () => { listeners.delete(l) } }
 
 export function useCampaigns(): Campaign[] {
-  return useSyncExternalStore(subscribe, () => store, () => seedCampaigns)
+  return useSyncExternalStore(subscribe, () => store, () => EMPTY_CAMPAIGNS)
 }
 
 /** Segments saved in the wizard plus custom segments saved in the Audience segment builder. */
@@ -509,6 +508,7 @@ export function useCustomSegments(): Segment[] {
   }, [local, defs])
 }
 const EMPTY_SEGMENTS: Segment[] = []
+const EMPTY_CAMPAIGNS: Campaign[] = []
 
 export function useCampaign(id: string): Campaign | undefined {
   const all = useCampaigns()
@@ -535,7 +535,7 @@ export const campaignActions = {
     if (!src) return undefined
     const copy: Campaign = {
       ...src, id: `cm-new-${++idCounter}`, name: `Copy of ${src.name}`, status: 'draft', sendAt: undefined,
-      createdAt: TODAY_ISO, createdBy: 'Sameer', sent: 0, delivered: 0, opened: 0, clicked: 0, conversions: 0, revenue: 0, cost: 0,
+      createdAt: TODAY_ISO, createdBy: 'You', sent: 0, delivered: 0, opened: 0, clicked: 0, conversions: 0, revenue: 0, cost: 0,
     }
     store = [copy, ...store]
     emit()
@@ -562,14 +562,7 @@ export function newCampaignId(): string {
 
 /* ------------------------------------------------------------------ report helpers */
 
-/** Deterministic pseudo-random in [0,1) so report charts are stable between server and client. */
-export function seeded(seed: number): () => number {
-  let s = seed >>> 0
-  return () => {
-    s = (s * 1664525 + 1013904223) >>> 0
-    return s / 4294967296
-  }
-}
-
 export const pct = (n: number, d: number) => (d > 0 ? (n / d) * 100 : 0)
-export const fmtPct = (n: number) => `${n.toFixed(1)}%`
+export const fmtPct = (n: number) => (Number.isFinite(n) ? `${n.toFixed(1)}%` : '–')
+/** A rate as text, with an en dash when there is nothing to divide by. */
+export const fmtRate = (n: number, d: number) => (d > 0 ? fmtPct((n / d) * 100) : '–')

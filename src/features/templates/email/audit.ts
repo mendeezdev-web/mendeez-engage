@@ -1,6 +1,6 @@
 import { fillTags, isValidEmail, listTags, stripHtml } from '../merge'
 import { allBlocks, type EmailDoc } from './model'
-import { byteSize, renderEmailHtml, timerParts } from './render'
+import { byteSize, pickProducts, renderEmailHtml, timerParts } from './render'
 
 export interface Issue { id: string; severity: 'error' | 'warning'; title: string; detail: string; blockId?: string }
 
@@ -53,7 +53,8 @@ export function auditDoc(doc: EmailDoc, vars?: Record<string, string> | null): I
     if (b.type === 'video' && p.sourceType === 'link' && !okUrl(p.url)) add({ id: 'link-' + b.id, severity: 'error', title: 'Broken video link', detail: `"${p.url}" is not a valid URL.`, blockId: b.id })
     if (b.type === 'timer' && timerParts(p.target, p.tz).ended) add({ id: 'timer-' + b.id, severity: 'warning', title: 'Timer has already ended', detail: 'The countdown date is in the past; customers will see the expired message.', blockId: b.id })
     if (b.type === 'coupon' && !s.useVoucher) add({ id: 'voucher-' + b.id, severity: 'warning', title: 'Coupon block without voucher system', detail: 'Turn on "Use voucher system" in Sender Details so each customer gets a unique code.', blockId: b.id })
-    if (b.type === 'products' && p.source === 'selected' && !(p.productIds as string[]).length) add({ id: 'prod-' + b.id, severity: 'warning', title: 'Products block has no products', detail: 'Pick products or choose a collection.', blockId: b.id })
+    if (b.type === 'image' && !p.src) add({ id: 'img-' + b.id, severity: 'warning', title: 'Image block has no image', detail: 'Upload an image or paste an image URL. Empty images are shown as a grey placeholder.', blockId: b.id })
+    if (b.type === 'products' && pickProducts(p).length === 0) add({ id: 'prodnone-' + b.id, severity: 'warning', title: 'Products block has no products', detail: 'Connect Shopify in Settings, then pick products or a collection.', blockId: b.id })
     if (b.type === 'coupon' || b.type === 'button' || b.type === 'table') scan(JSON.stringify(p), `a ${label} block`, b.id)
   }
 

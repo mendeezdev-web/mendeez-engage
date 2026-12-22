@@ -12,7 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Textarea } from '@/components/ui/textarea'
-import { ChannelBadge } from '@/components/app/channel'
+import { ChannelBadge, SHOWN_CHANNELS } from '@/components/app/channel'
 import { EmptyState } from '@/components/app/empty-state'
 import type { Channel } from '@/data/types'
 import { CodOmsTable } from './CodOms'
@@ -96,7 +96,8 @@ export function TemplateDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                 <Button key={c} variant={cat === c ? 'default' : 'outline'} aria-pressed={cat === c} onClick={() => setCat(c)}>{c}</Button>
               ))}
             </div>
-            <ScrollArea className="min-h-0 flex-1">
+            {/* the dialog only has a max height, so the viewport's own max height (dialog max minus header and filters) is what makes it scroll */}
+            <ScrollArea className="min-h-0 flex-1 overflow-hidden [&_[data-slot=scroll-area-viewport]]:max-h-[calc(88vh-12rem)]">
               <div className="grid gap-3 pr-3 sm:grid-cols-2 lg:grid-cols-3">
                 {list.map((t) => (
                   <Card key={t.id} size="sm">
@@ -104,13 +105,13 @@ export function TemplateDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                       <CardTitle className="text-sm">{t.name}</CardTitle>
                       <CardDescription className="line-clamp-2">{t.trigger}</CardDescription>
                     </CardHeader>
-                    <CardContent className="space-y-3">
+                    <CardContent className="flex flex-1 flex-col gap-3">
                       <p className="line-clamp-2 text-xs text-muted-foreground">{t.messages}</p>
                       <div className="flex flex-wrap gap-1">
                         <Badge variant="secondary">{entryTypeLabel(t.type)}</Badge>
-                        {t.channels.map((c) => (c === 'push' || c === 'sms' || c === 'email' || c === 'whatsapp') && <ChannelBadge key={c} channel={c as Channel} />)}
+                        {t.channels.map((c) => SHOWN_CHANNELS.includes(c as Channel) && (c === 'sms' || c === 'email' || c === 'whatsapp') && <ChannelBadge key={c} channel={c as Channel} />)}
                       </div>
-                      <div className="flex gap-2">
+                      <div className="mt-auto flex gap-2 pt-1">
                         <Button variant="outline" onClick={() => setPreview(t)} aria-label={`Preview ${t.name}`}>Preview</Button>
                         <Button disabled={busy} onClick={() => create(t)} aria-label={`Use template ${t.name}`}>Use template</Button>
                       </div>
@@ -165,7 +166,7 @@ export function AiDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
         <Textarea rows={4} dir="auto" aria-label="Journey description" value={prompt} onChange={(e) => { setPrompt(e.target.value); setDraft(undefined) }} placeholder="e.g. Create an abandoned cart flow: WhatsApp after 1 hour, email after a day, and a 10% code after 2 days if they still haven't bought" />
         <div className="flex flex-wrap gap-1.5">
           {EXAMPLES.map((ex) => (
-            <Button key={ex} variant="outline" size="sm" className="max-w-full" onClick={() => { setPrompt(ex); setDraft(undefined) }}><span className="truncate">{ex}</span></Button>
+            <Button key={ex} variant="outline" size="sm" className="h-auto max-w-full justify-start py-1.5 text-left whitespace-normal" onClick={() => { setPrompt(ex); setDraft(undefined) }}>{ex}</Button>
           ))}
         </div>
         {busy && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" aria-hidden /> Drafting your journey…</p>}

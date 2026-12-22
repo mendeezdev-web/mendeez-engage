@@ -253,7 +253,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
   {
     id: 'browse-abandonment', name: 'Browse abandonment', category: 'Revenue recovery',
     description: 'Follow up with the exact product a visitor viewed repeatedly but never added to the cart.',
-    trigger: 'Viewed a product 2+ times, no add to cart in 24 hours', messages: 'Email or push with that product', type: 'event', channels: ['email', 'push'],
+    trigger: 'Viewed a product 2+ times, no add to cart in 24 hours', messages: 'Email with that product', type: 'event', channels: ['email', 'push'],
     settings: { event: 'Product Viewed', goalEvent: 'Added to Cart', goalWindowAmount: 2, exitEvents: ['Added to Cart'], exitOnGoal: true, allowReentry: true, reentryAmount: 14, reentryUnit: 'days' },
     build: () => g(
       [
@@ -343,7 +343,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
   {
     id: 'price-drop', name: 'Price drop', category: 'Revenue recovery',
     description: 'Tell customers when a product they viewed or wishlisted goes on sale.',
-    trigger: 'A viewed or wishlisted product goes on sale', messages: 'Push or WhatsApp', type: 'event', channels: ['whatsapp', 'push'],
+    trigger: 'A viewed or wishlisted product goes on sale', messages: 'WhatsApp when the price drops', type: 'event', channels: ['whatsapp', 'push'],
     settings: { event: 'Product Price Dropped', goalEvent: 'Complete Order', goalWindowAmount: 3, exitEvents: ['Complete Order'], exitOnGoal: true },
     build: () => g(
       [

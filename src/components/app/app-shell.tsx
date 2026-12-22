@@ -13,6 +13,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { logout } from '@/app/login/actions'
+import { RouteProgress } from './route-progress'
 import { canAccess, can, roleMeta, type Role } from '@/lib/auth/roles'
 import { cn } from '@/lib/utils'
 import { ChannelPicker } from './channel-picker'
@@ -242,6 +243,7 @@ export function AppShell({ children, user }: { children: ReactNode; user?: Shell
         <main key={pathname} id="main" tabIndex={-1} className="flex-1 overflow-y-auto p-6 outline-none">{children}</main>
       </div>
 
+      <RouteProgress />
       <CommandDialog open={paletteOpen} onOpenChange={setPaletteOpen} title="Search pages" description="Type a page name and press Enter to open it.">
         <Command>
           <CommandInput placeholder="Search pages" />

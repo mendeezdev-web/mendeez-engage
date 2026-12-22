@@ -10,7 +10,7 @@ import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Separator } from '@/components/ui/separator'
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
+import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { logout } from '@/app/login/actions'
 import { canAccess, can, roleMeta, type Role } from '@/lib/auth/roles'
@@ -243,15 +243,17 @@ export function AppShell({ children, user }: { children: ReactNode; user?: Shell
       </div>
 
       <CommandDialog open={paletteOpen} onOpenChange={setPaletteOpen} title="Search pages" description="Type a page name and press Enter to open it.">
-        <CommandInput placeholder="Search pages" />
-        <CommandList>
-          <CommandEmpty>No page matches your search.</CommandEmpty>
-          <CommandGroup heading="Pages">
-            {pages.map((p) => (
-              <CommandItem key={p.to} value={p.label} onSelect={() => { setPaletteOpen(false); router.push(p.to) }}>{p.label}</CommandItem>
-            ))}
-          </CommandGroup>
-        </CommandList>
+        <Command>
+          <CommandInput placeholder="Search pages" />
+          <CommandList>
+            <CommandEmpty>No page matches your search.</CommandEmpty>
+            <CommandGroup heading="Pages">
+              {pages.map((p) => (
+                <CommandItem key={p.to} value={p.label} onSelect={() => { setPaletteOpen(false); router.push(p.to) }}>{p.label}</CommandItem>
+              ))}
+            </CommandGroup>
+          </CommandList>
+        </Command>
       </CommandDialog>
     </div>
   )

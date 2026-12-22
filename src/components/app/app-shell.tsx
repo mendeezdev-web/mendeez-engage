@@ -239,7 +239,7 @@ export function AppShell({ children, user }: { children: ReactNode; user?: Shell
             </DropdownMenu>
           </div>
         </header>
-        <main id="main" tabIndex={-1} className="flex-1 overflow-y-auto p-6 outline-none">{children}</main>
+        <main key={pathname} id="main" tabIndex={-1} className="flex-1 overflow-y-auto p-6 outline-none">{children}</main>
       </div>
 
       <CommandDialog open={paletteOpen} onOpenChange={setPaletteOpen} title="Search pages" description="Type a page name and press Enter to open it.">

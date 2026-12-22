@@ -190,6 +190,18 @@
   }
 }
 
+/* Page motion: the page fades up on every route change (main is keyed by pathname), then cards and table rows follow
+   in a short stagger. Mount-only, opacity/transform only, so refetches and typing never replay it. */
+@keyframes page-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes item-in { from { opacity: 0; transform: translateY(4px); } }
+main > * { animation: page-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+main [data-slot="card"], main tbody tr { animation: item-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+main [data-slot="card"]:nth-child(2), main tbody tr:nth-child(2) { animation-delay: 40ms; }
+main [data-slot="card"]:nth-child(3), main tbody tr:nth-child(3) { animation-delay: 80ms; }
+main [data-slot="card"]:nth-child(4), main tbody tr:nth-child(4) { animation-delay: 120ms; }
+main [data-slot="card"]:nth-child(5), main tbody tr:nth-child(5) { animation-delay: 160ms; }
+main [data-slot="card"]:nth-child(n+6), main tbody tr:nth-child(n+6) { animation-delay: 200ms; }
+
 /* Chart motion: draw-in on mount only, colour/opacity/transform, ease-out. */
 @keyframes bar-grow-y { from { transform: scaleY(0); } }
 @keyframes bar-grow-x { from { transform: scaleX(0); } }

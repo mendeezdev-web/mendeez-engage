@@ -134,7 +134,7 @@ function Detail({ d, reload }: { d: ProfileDetail; reload: () => void }) {
 
   const lastVisit = daysSince(p.lastSiteVisitAt)
   const badRate = p.codOrders ? Math.round(((p.codRefused + p.codReturned) / p.codOrders) * 100) : 0
-  const channelsShown: Array<'whatsapp' | 'sms' | 'email' | 'push'> = ['whatsapp', 'sms', 'email', 'push']
+  const channelsShown: Array<'whatsapp' | 'sms' | 'email' | 'push'> = ['whatsapp', 'sms', 'email']
 
   return (
     <div>

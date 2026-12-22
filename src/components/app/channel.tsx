@@ -12,6 +12,9 @@ export const channelMeta: Record<Channel, { label: string; icon: typeof Mail }> 
   popup: { label: 'Web Pop-up', icon: LayoutTemplate },
 }
 
+/** Channels offered in menus, reach counts and consent lists. Web push is built into the data model but hidden until a push provider is connected: add 'push' here to bring it back. */
+export const SHOWN_CHANNELS: Channel[] = ['whatsapp', 'sms', 'email', 'popup']
+
 /** Channel pill: outline badge with the channel icon and name. `iconOnly` keeps the name for assistive tech only. */
 export function ChannelBadge({ channel, iconOnly = false }: { channel: Channel; iconOnly?: boolean }) {
   const { label, icon: Icon } = channelMeta[channel]

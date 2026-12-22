@@ -3,9 +3,8 @@
 import type { ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
-import { channelMeta } from './channel'
+import { channelMeta, SHOWN_CHANNELS } from './channel'
 import { Tile } from './tile'
-import type { Channel } from '@/data/types'
 
 /** Opens from the always-visible "Create new" button. Picks channel then type, then routes to the wizard. */
 export function ChannelPicker({ trigger }: { trigger: ReactNode }) {
@@ -19,7 +18,7 @@ export function ChannelPicker({ trigger }: { trigger: ReactNode }) {
           <DialogDescription>Pick a channel for a campaign, or build a journey.</DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-2 gap-3">
-          {(Object.keys(channelMeta) as Channel[]).map((c) => {
+          {SHOWN_CHANNELS.map((c) => {
             const { label, icon: Icon } = channelMeta[c]
             return (
               <Tile key={c} onClick={() => router.push(`/campaigns/new/${c}`)} className="flex items-center gap-3 p-3">

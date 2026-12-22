@@ -11,7 +11,7 @@ import { FilterBar } from '@/components/app/filter-bar'
 import { PageHeader } from '@/components/app/page-header'
 import { SectionCard } from '@/components/app/section-card'
 import { StatCard } from '@/components/app/stat-card'
-import { channelMeta } from '@/components/app/channel'
+import { channelMeta, SHOWN_CHANNELS } from '@/components/app/channel'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -22,7 +22,6 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { TableSkeleton } from '@/components/app/table-skeleton'
 import { useApiQuery } from '@/lib/api-client'
 import { fmtNum } from '@/lib/format'
-import type { Channel } from '@/data/types'
 import type { ProfileStats } from '@/server/admin/audience-types'
 import { fmtDate } from './lib'
 import { ruleText } from './rules'
@@ -144,7 +143,7 @@ export default function SegmentsPage() {
                     </TableCell>
                     <TableCell>
                       <dl className="grid grid-cols-[auto_auto] justify-start gap-x-3 gap-y-0.5 text-xs">
-                        {([['Email', stats.reach.email], ['SMS', stats.reach.sms], ['WhatsApp', stats.reach.whatsapp], ['Push', stats.reach.push]] as const).map(([l, n]) => (
+                        {([['Email', stats.reach.email], ['SMS', stats.reach.sms], ['WhatsApp', stats.reach.whatsapp]] as const).map(([l, n]) => (
                           <div key={l} className="contents"><dt className="text-muted-foreground">{l}</dt><dd className="text-right tabular-nums">{fmtNum(n)}</dd></div>
                         ))}
                       </dl>
@@ -160,7 +159,7 @@ export default function SegmentsPage() {
                           <DropdownMenuSub>
                             <DropdownMenuSubTrigger><Send />Use in campaign</DropdownMenuSubTrigger>
                             <DropdownMenuSubContent>
-                              {(Object.keys(channelMeta) as Channel[]).map((c) => {
+                              {SHOWN_CHANNELS.map((c) => {
                                 const Icon = channelMeta[c].icon
                                 return <DropdownMenuItem key={c} onClick={() => router.push(`/campaigns/new/${c}?segment=${def.id}`)}><Icon />{channelMeta[c].label}</DropdownMenuItem>
                               })}

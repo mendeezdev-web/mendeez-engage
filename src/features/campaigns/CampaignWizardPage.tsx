@@ -10,7 +10,7 @@ import { PageHeader } from '@/components/app/page-header'
 import { SectionCard } from '@/components/app/section-card'
 import { Stepper } from '@/components/app/stepper'
 import { Tile } from '@/components/app/tile'
-import { ChannelBadge, channelMeta } from '@/components/app/channel'
+import { ChannelBadge, channelMeta, SHOWN_CHANNELS } from '@/components/app/channel'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -295,14 +295,14 @@ function WizardLoader({ channel }: { channel: Channel }) {
 export default function CampaignWizardPage() {
   const params = useParams<{ channel: string }>()
   const channel = params.channel
-  if (!isChannel(channel)) {
+  if (!isChannel(channel) || !SHOWN_CHANNELS.includes(channel)) {
     return (
       <>
         <PageHeader title="Create campaign" />
         <SectionCard>
           <ErrorState
             title="This channel does not exist"
-            description={`"${channel}" is not a channel. Open the campaign list and choose Email, SMS, WhatsApp, Web push or Web pop-up.`}
+            description={`"${channel}" is not a channel. Open the campaign list and choose Email, SMS, WhatsApp or Web pop-up.`}
             action={<Button nativeButton={false} render={<Link href="/campaigns" />}>Open campaigns</Button>}
           />
         </SectionCard>

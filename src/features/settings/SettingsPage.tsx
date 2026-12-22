@@ -14,9 +14,9 @@ import { StoreSection, WebsiteSection } from './StoreWebsiteSections'
 import { ApiSection, TeamSection } from './TeamApiSections'
 
 const sections: { slug: string; label: string; description: string; icon: typeof Radio; render: () => ReactNode }[] = [
-  { slug: 'channels', label: 'Channels', description: 'Connect and test WhatsApp, SMS, email and web push.', icon: Radio, render: () => <ChannelsSection /> },
+  { slug: 'channels', label: 'Channels', description: 'Connect and test WhatsApp, SMS, email and live chat.', icon: Radio, render: () => <ChannelsSection /> },
   { slug: 'store', label: 'Store connection', description: 'Shopify, OMS and GTECH connections and sync.', icon: Store, render: () => <StoreSection /> },
-  { slug: 'website', label: 'Website', description: 'Tracking script, push permission prompt and pop-up defaults.', icon: Globe, render: () => <WebsiteSection /> },
+  { slug: 'website', label: 'Website', description: 'Tracking script and pop-up defaults.', icon: Globe, render: () => <WebsiteSection /> },
   { slug: 'sending-rules', label: 'Sending rules', description: 'Frequency cap, quiet hours, Smart Send, time zone and throttling.', icon: Send, render: () => <SendingRulesSection /> },
   { slug: 'tracking-links', label: 'Tracking links', description: 'UTM naming and the link shortener domain.', icon: Link2, render: () => <TrackingLinksSection /> },
   { slug: 'vouchers', label: 'Vouchers', description: 'Discount code rules, limits and expiry, synced to Shopify.', icon: Ticket, render: () => <VouchersSection /> },

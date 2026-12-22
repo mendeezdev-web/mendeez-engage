@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Info, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
-import { channelMeta } from '@/components/app/channel'
+import { channelMeta, SHOWN_CHANNELS } from '@/components/app/channel'
 import { Field } from '@/components/app/field'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -188,7 +188,7 @@ function AssistantBody({ launch, audience, onClose }: { launch: string; audience
                 setChannel(v as Channel)
                 setMessage(writeDraft(launch, tone, v as Channel))
               }}
-              options={(Object.keys(channelMeta) as Channel[]).map((c) => ({ value: c, label: channelMeta[c].label }))}
+              options={SHOWN_CHANNELS.map((c) => ({ value: c, label: channelMeta[c].label }))}
             />
           </Field>
         </div>

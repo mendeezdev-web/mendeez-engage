@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Copy, KeyRound } from 'lucide-react'
+import { SHOWN_CHANNELS } from '@/components/app/channel'
 import { ErrorState } from '@/components/app/error-state'
 import { SimpleSelect } from '@/components/app/simple-select'
 import { Button } from '@/components/ui/button'
@@ -50,6 +51,8 @@ export function StoreSection() {
   )
 }
 
+const PUSH_SHOWN = SHOWN_CHANNELS.includes('push') // web push is hidden until a push provider is connected
+
 interface WebsiteValue {
   push_prompt: { enabled: boolean; text: string; pages: string; delay_seconds: number }
   popup: { format: string; frequency: string; max_closes: number; hide_after_signup: boolean }
@@ -59,7 +62,7 @@ interface WebsiteResponse extends GroupResponse<WebsiteValue> { tracking?: { pub
 export function WebsiteSection() {
   const form = useSettingsGroup<WebsiteValue, WebsiteResponse>('website', {
     label: 'Website settings',
-    validate: (w) => (!w.push_prompt.text.trim() ? 'Prompt text should not be empty' : w.push_prompt.delay_seconds < 0 || w.popup.max_closes < 1 ? 'Check the delay and close limit' : null),
+    validate: (w) => (PUSH_SHOWN && !w.push_prompt.text.trim() ? 'Prompt text should not be empty' : w.push_prompt.delay_seconds < 0 || w.popup.max_closes < 1 ? 'Check the delay and close limit' : null),
   })
   const [origin, setOrigin] = useState('')
   const [key, setKey] = useState<string | null | undefined>(undefined) // undefined = use what the server returned
@@ -103,7 +106,7 @@ export function WebsiteSection() {
               </MetricGrid>
             </SettingCard>
 
-            <SettingCard title="Web push permission prompt" description="A soft prompt appears first. The browser's own prompt only shows if the visitor agrees.">
+            {PUSH_SHOWN && <SettingCard title="Web push permission prompt" description="A soft prompt appears first. The browser's own prompt only shows if the visitor agrees.">
               <ToggleRow title="Show soft prompt" description="Visitors who dismiss it are not asked again for 14 days.">
                 <Switch checked={w.push_prompt.enabled} onCheckedChange={(c) => form.set((d) => ({ ...d, push_prompt: { ...d.push_prompt, enabled: c } }))} />
               </ToggleRow>
@@ -118,7 +121,7 @@ export function WebsiteSection() {
                   <Input id="prompt-delay" type="number" min={0} value={w.push_prompt.delay_seconds} onChange={(e) => form.set((d) => ({ ...d, push_prompt: { ...d.push_prompt, delay_seconds: Number(e.target.value) } }))} disabled={!w.push_prompt.enabled} />
                 </FieldRow>
               </div>
-            </SettingCard>
+            </SettingCard>}
 
             <SettingCard title="Pop-up defaults" description="Applied to new pop-ups. Each pop-up can override these.">
               <div className="grid gap-4 md:grid-cols-2">

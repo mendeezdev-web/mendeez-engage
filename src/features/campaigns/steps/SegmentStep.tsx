@@ -81,13 +81,12 @@ export default function SegmentStep({ draft, errors, patch, segments: all }: Ste
               </div>
               <DataBar className="w-full" label="Reachable share of the segment" value={selected.size ? (reach / selected.size) * 100 : 0} />
               <div className="space-y-1.5 border-t pt-3 text-sm">
-                {([['email', 'Email'], ['sms', 'SMS'], ['whatsapp', 'WhatsApp'], ['push', 'Web push']] as const).map(([k, label]) => (
+                {([['email', 'Email'], ['sms', 'SMS'], ['whatsapp', 'WhatsApp']] as const).map(([k, label]) => (
                   <div key={k} className={cn('flex justify-between', channel === k && 'font-medium')}>
                     <span className={channel === k ? '' : 'text-muted-foreground'}>{label}</span>
                     <span className="tabular-nums">{fmtNum(selected.reach[k])}</span>
                   </div>
                 ))}
-                <div className="flex justify-between"><span className="text-muted-foreground">App push</span><span className="tabular-nums">0</span></div>
               </div>
               {channel === 'whatsapp' && (
                 <p className="text-xs text-muted-foreground">Numbers that turn out not to be on WhatsApp are marked on the profile and can fall back to SMS (set in Content).</p>

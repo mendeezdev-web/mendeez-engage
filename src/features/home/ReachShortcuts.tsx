@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { channelMeta } from '@/components/app/channel'
+import { channelMeta, SHOWN_CHANNELS } from '@/components/app/channel'
 import { ErrorState } from '@/components/app/error-state'
 import { Field } from '@/components/app/field'
 import { SectionCard } from '@/components/app/section-card'
@@ -80,7 +80,7 @@ function Preview({ shortcut, state, onClose }: { shortcut: LiveShortcut; state: 
           {shortcut.ruleLines.map((r) => <Badge key={r} variant="outline" className="h-auto whitespace-normal py-1">{r}</Badge>)}
         </div>
         <div className="space-y-3">
-          {(Object.keys(state.reach) as (keyof typeof state.reach)[]).map((c) => (
+          {(Object.keys(state.reach) as (keyof typeof state.reach)[]).filter((c) => SHOWN_CHANNELS.includes(c)).map((c) => (
             <div key={c} className="space-y-1">
               <div className="flex justify-between text-sm"><span>{channelMeta[c].label}</span><span className="tabular-nums text-muted-foreground">{fmtNum(state.reach[c])} reachable</span></div>
               <Progress aria-label={`${channelMeta[c].label} reach`} value={(state.reach[c] / Math.max(1, state.size)) * 100} />
@@ -89,7 +89,7 @@ function Preview({ shortcut, state, onClose }: { shortcut: LiveShortcut; state: 
         </div>
         {!state.complete && <p className="text-xs text-muted-foreground">The audience is large, so this count covers the first part of your customers only. Saving it as a segment counts everyone.</p>}
         <Field label="Send on">
-          <SimpleSelect aria-label="Send on" className="w-full" value={channel} onChange={(v) => setChannel(v as Channel)} options={(Object.keys(channelMeta) as Channel[]).map((c) => ({ value: c, label: `${channelMeta[c].label} (${fmtNum(reachable[c])})` }))} />
+          <SimpleSelect aria-label="Send on" className="w-full" value={channel} onChange={(v) => setChannel(v as Channel)} options={SHOWN_CHANNELS.map((c) => ({ value: c, label: `${channelMeta[c].label} (${fmtNum(reachable[c])})` }))} />
         </Field>
       </div>
       <DialogFooter>

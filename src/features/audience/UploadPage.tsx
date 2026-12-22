@@ -45,7 +45,7 @@ const GUESS: [RegExp, string][] = [
   [/phone|mobile|whatsapp|cell|contact|number/i, 'phone'], [/e-?mail/i, 'email'], [/name/i, 'name'], [/city|town/i, 'city'],
   [/gender|sex/i, 'gender'], [/lang/i, 'language'], [/birth|dob/i, 'birthday'], [/sign.?up|joined|created/i, 'signupDate'], [/size/i, 'custom:Preferred size'],
 ]
-const CHANNELS: Channel[] = ['whatsapp', 'sms', 'email', 'push']
+const CHANNELS: Channel[] = ['whatsapp', 'sms', 'email']
 
 // Header-only template: shows the column names the importer recognises. Contains no customer rows.
 const TEMPLATE = [['Full Name', 'Mobile', 'Email Address', 'City', 'Preferred Size', 'Birthday']]

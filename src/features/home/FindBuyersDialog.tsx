@@ -22,7 +22,7 @@ export function FindBuyersDialog({ target, onClose }: { target: HomeProduct | nu
   )
 }
 
-const reachChannels = ['whatsapp', 'sms', 'email', 'push'] as const
+const reachChannels = ['whatsapp', 'sms', 'email'] as const
 
 function Body({ target }: { target: HomeProduct }) {
   const q = useApiQuery<ProductBuyers>(withQuery('/api/admin/home/buyers/top', { productId: target.id }))
@@ -46,7 +46,7 @@ function Body({ target }: { target: HomeProduct }) {
         <div className="space-y-4">
           <p className="text-sm"><span className="text-2xl font-semibold tabular-nums">{fmtNum(q.data.likely)}</span> <span className="text-muted-foreground">customers with a buy score for this product</span></p>
 
-          <div className="grid grid-cols-2 divide-x rounded-md border text-center text-xs sm:grid-cols-4">
+          <div className="grid grid-cols-3 divide-x rounded-md border text-center text-xs">
             {reachChannels.map((c) => (
               <div key={c} className="p-2">
                 <p className="text-muted-foreground">{channelMeta[c].label} reachable</p>
@@ -72,7 +72,7 @@ function Body({ target }: { target: HomeProduct }) {
                 {top.slice(0, 8).map((b) => (
                   <TableRow key={b.id}>
                     <TableCell>{b.name ?? 'Unnamed'}{b.city && <span className="text-xs text-muted-foreground"> · {b.city}</span>}<span className="block text-xs text-muted-foreground">{b.orders} orders</span></TableCell>
-                    <TableCell>{b.channels.length === 0 ? <span className="text-xs text-muted-foreground">No opt-in</span> : <div className="flex flex-wrap gap-1">{b.channels.filter((c): c is (typeof reachChannels)[number] => c in channelMeta).map((c) => <Badge key={c} variant="outline">{channelMeta[c].label}</Badge>)}</div>}</TableCell>
+                    <TableCell>{b.channels.length === 0 ? <span className="text-xs text-muted-foreground">No opt-in</span> : <div className="flex flex-wrap gap-1">{b.channels.filter((c): c is (typeof reachChannels)[number] => (reachChannels as readonly string[]).includes(c)).map((c) => <Badge key={c} variant="outline">{channelMeta[c].label}</Badge>)}</div>}</TableCell>
                     <TableCell className="text-right tabular-nums">{b.score.toFixed(2)}</TableCell>
                   </TableRow>
                 ))}

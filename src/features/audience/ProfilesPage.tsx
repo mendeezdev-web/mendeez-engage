@@ -29,7 +29,7 @@ const PAGE = 50
 const ALL = 'all'
 type SortKey = 'name' | 'totalOrders' | 'totalSpent' | 'lastOrder'
 type Channel = 'whatsapp' | 'sms' | 'email' | 'push'
-const CHANNELS: Channel[] = ['whatsapp', 'sms', 'email', 'push']
+const CHANNELS: Channel[] = ['whatsapp', 'sms', 'email']
 
 export const lifecycleVariant = (l: string) => (l === 'active' ? 'success' : l === 'new' ? 'info' : l === 'at-risk' ? 'warning' : 'outline') as 'success' | 'info' | 'warning' | 'outline'
 

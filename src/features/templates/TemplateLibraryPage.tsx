@@ -12,7 +12,7 @@ import { FilterBar } from '@/components/app/filter-bar'
 import { PhoneMockup } from '@/components/app/phone-mockup'
 import { PageHeader } from '@/components/app/page-header'
 import { StatusBadge } from '@/components/app/status-badge'
-import { ChannelBadge } from '@/components/app/channel'
+import { ChannelBadge, SHOWN_CHANNELS } from '@/components/app/channel'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -32,10 +32,10 @@ import { renderEmailHtml } from './email/render'
 import { Bidi, PanelHeading, hasUrdu } from './chrome'
 import { Field, MergeTagMenu, SegField, SelectField } from './ui'
 
-const CHANNELS: { id: Channel; label: string; icon: typeof Mail }[] = [
+const CHANNELS = ([
   { id: 'whatsapp', label: 'WhatsApp', icon: MessageCircle }, { id: 'sms', label: 'SMS', icon: MessageSquare }, { id: 'email', label: 'Email', icon: Mail },
   { id: 'push', label: 'Web Push', icon: Bell }, { id: 'popup', label: 'Web Pop-up', icon: LayoutTemplate },
-]
+] as { id: Channel; label: string; icon: typeof Mail }[]).filter((c) => SHOWN_CHANNELS.includes(c.id))
 const PAGE_SIZE = 24
 type Row = TemplateListItem
 

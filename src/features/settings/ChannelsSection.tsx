@@ -2,6 +2,7 @@
 
 import type { ReactNode } from 'react'
 import { toast } from 'sonner'
+import { SHOWN_CHANNELS } from '@/components/app/channel'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { api, useApiQuery } from '@/lib/api-client'
@@ -123,7 +124,7 @@ export function ChannelsSection() {
                 <p className="max-w-prose text-xs text-muted-foreground">Add the SPF, DKIM and DMARC records your email provider gives you for the sending domain. Bounce and spam complaint rates are monitored, and hard bounces are suppressed automatically.</p>
               </SettingCard>
 
-              <SettingCard
+              {SHOWN_CHANNELS.includes('push') && <SettingCard
                 title="Web push"
                 description="Browser push through Firebase Cloud Messaging. Only visitors who allowed notifications are reachable."
                 action={s.push.configured ? <ConnectionBadge state="connected">Connected</ConnectionBadge> : <ConnectionBadge state="off">Not configured</ConnectionBadge>}
@@ -134,7 +135,7 @@ export function ChannelsSection() {
                 <p className="max-w-prose text-sm text-muted-foreground">
                   {s.push.configured ? 'The service account key is stored on the server and is never shown here.' : 'Set FCM_PROJECT_ID, FCM_CLIENT_EMAIL and FCM_PRIVATE_KEY in the server environment.'}
                 </p>
-              </SettingCard>
+              </SettingCard>}
               <LiveChatCard override={s.livechat?.override ?? null} />
               <SaveBar form={form} />
             </>

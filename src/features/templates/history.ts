@@ -1,8 +1,5 @@
 "use client"
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Template } from '@/data/types'
-import { clockNow } from './ui'
-import { upsertUserTemplate } from './store'
+import { useCallback, useMemo, useRef, useState } from 'react'
 
 interface H<T> { past: T[]; present: T; future: T[] }
 
@@ -34,23 +31,4 @@ export function useHistory<T>(initial: T | (() => T)) {
   const canUndo = h.past.length > 0
   const canRedo = h.future.length > 0
   return useMemo(() => ({ state: h.present, set, undo, redo, reset, canUndo, canRedo }), [h.present, set, undo, redo, reset, canUndo, canRedo])
-}
-
-/** 700ms debounced localStorage autosave of a designer draft. `build` returns the JSON to store and, for a brand-new template, its library entry. */
-export function useDraft(loaded: boolean, key: string, build: () => { value: unknown; tpl?: Template }, deps: unknown[]) {
-  const [lastSaved, setLastSaved] = useState<string | null>(null)
-  const first = useRef(true)
-  useEffect(() => {
-    if (!loaded) return
-    if (first.current) { first.current = false; return }
-    const t = setTimeout(() => {
-      const { value, tpl } = build()
-      try { localStorage.setItem(key, JSON.stringify(value)) } catch { /* quota */ }
-      if (tpl) upsertUserTemplate(tpl)
-      setLastSaved(clockNow())
-    }, 700)
-    return () => clearTimeout(t)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded, key, ...deps])
-  return lastSaved
 }

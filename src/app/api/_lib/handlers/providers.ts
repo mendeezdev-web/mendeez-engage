@@ -3,7 +3,9 @@
 import { getDb } from '@/server/db/client'
 import { getEnv } from '@/server/env'
 import { one } from '@/server/db/rest'
-import { safeEqual, verifyHexHmac, verifySvix } from '@/server/lib/crypto'
+import { safeEqual, sha256Hex, verifyHexHmac, verifySvix } from '@/server/lib/crypto'
+import { httpFetch } from '@/server/lib/http'
+import { clipInbound, parseAddress, recordInboundMessage, stripQuotedReply, stripHtml, textFromMime } from '@/server/admin/inbox-inbound'
 import { normalizePkPhone } from '@/server/lib/phone'
 import { once } from '@/server/lib/webhook'
 import { applyDeliveryEvent, findMessage, type DeliveryEvent } from '@/server/core/messages'
@@ -27,7 +29,10 @@ export async function processSms(req: Request): Promise<Response> {
   if (!p || typeof p !== 'object') return fail(400, 'invalid JSON body', { code: 'invalid_json' })
   registerCodHooks()
   const db = getDb()
-  await once(db, 'sms', p.event_id ?? `${p.id ?? p.reference}:${p.status ?? 'in'}`, async () => {
+  const inbound = !!(p.from && p.text)
+  // inbound texts without any id from the aggregator are keyed by sender + time + text (a shared 'undefined:in' key would drop every one after the first)
+  const eventKey = p.event_id ?? (inbound && !p.id ? `in:${await sha256Hex(`${p.from}|${p.at ?? ''}|${p.text}`)}` : `${p.id ?? p.reference}:${p.status ?? 'in'}`)
+  await once(db, 'sms', eventKey, async () => {
     if (p.from && p.text) { // inbound reply: STOP opts out immediately
       const phone = normalizePkPhone(p.from)
       const res = phone ? await resolveCustomer(db, { phone, source: 'sms' }, { create: false }) : null
@@ -38,6 +43,11 @@ export async function processSms(req: Request): Promise<Response> {
       // START lifts that opt-out suppression again (the person asked to be subscribed)
       if (kw === 'start' && phone) await db.delete('suppression_list', { type: 'phone', value: phone, reason: 'opt_out' })
       if (res && kw === 'start') await recordConsent(db, res.customer.id, 'sms', 'opted_in', 'sms reply START', { explicit: true })
+      // shared inbox: the text joins this customer's SMS conversation (one customer thread across channels). A keyword from a stranger creates no profile.
+      if (phone) {
+        const at = p.at && !Number.isNaN(new Date(p.at).getTime()) ? new Date(p.at) : new Date()
+        await recordInboundMessage(db, { channel: 'sms', phone, text: clipInbound(p.text), externalId: `sms:${p.id ?? p.event_id ?? eventKey}`, at, countUnread: !kw, allowCreate: !kw, source: 'sms' })
+      }
       return
     }
     const msg = (p.reference ? await one<MessageRow>(db, 'messages', { id: p.reference }) : null) ?? (p.id ? await findMessage(db, null, p.id) : null)
@@ -51,7 +61,7 @@ export async function processSms(req: Request): Promise<Response> {
 }
 
 // ---------------------------------------------------------------- Email: Resend (Svix signed)
-interface ResendEvent { type: string; created_at: string; data: { email_id: string; bounce?: { type?: string } } }
+interface ResendEvent { type: string; created_at: string; data: { email_id: string; bounce?: { type?: string }; from?: string; subject?: string; message_id?: string } }
 const RESEND_MAP: Record<string, DeliveryEvent | undefined> = { 'email.delivered': 'delivered', 'email.opened': 'opened', 'email.clicked': 'clicked', 'email.complained': 'complained' }
 
 /** Auth: Svix signature over `${svix-id}.${svix-timestamp}.${RAW body}` (RESEND_WEBHOOK_SECRET, whsec_...). */
@@ -65,6 +75,10 @@ export async function processResend(req: Request): Promise<Response> {
   registerCodHooks()
   const db = getDb()
   await once(db, 'resend', id, async () => {
+    if (ev.type === 'email.received') { // an inbound reply to our domain (needs Resend receiving enabled): shared inbox
+      await storeInboundEmail(env.EMAIL_FROM_DOMAIN, db, { from: ev.data.from, subject: ev.data.subject, externalId: `email:${ev.data.message_id ?? ev.data.email_id}`, at: new Date(ev.created_at), body: () => fetchResendInboundBody(env.RESEND_API_KEY, ev.data.email_id) })
+      return
+    }
     const msg = await findMessage(db, null, ev.data.email_id)
     if (!msg) return
     const at = new Date(ev.created_at)
@@ -95,11 +109,16 @@ export async function processSes(req: Request): Promise<Response> {
     return text('subscribed')
   }
   if (sns.Type !== 'Notification' || !sns.Message) return text('ignored')
-  const n = tryParse<{ notificationType: string; mail: { messageId: string }; bounce?: { bounceType: string }; complaint?: unknown }>(sns.Message)
+  const n = tryParse<{ notificationType: string; mail: { messageId: string; timestamp?: string; commonHeaders?: { from?: string[]; subject?: string } }; bounce?: { bounceType: string }; complaint?: unknown; content?: string }>(sns.Message)
   if (!n?.mail?.messageId) return text('ignored')
   registerCodHooks()
   const db = getDb()
   await once(db, 'ses', sns.MessageId, async () => {
+    if (n.notificationType === 'Received') { // inbound mail through an SES receipt rule with an SNS action: shared inbox
+      const mime = n.content
+      await storeInboundEmail(env.EMAIL_FROM_DOMAIN, db, { from: n.mail.commonHeaders?.from?.[0], subject: n.mail.commonHeaders?.subject, externalId: `email:${n.mail.messageId}`, at: n.mail.timestamp ? new Date(n.mail.timestamp) : new Date(), body: async () => (mime ? textFromMime(mime) : null) })
+      return
+    }
     const msg = await findMessage(db, null, n.mail.messageId)
     if (!msg) return
     if (n.notificationType === 'Delivery') await applyDeliveryEvent(env, db, msg, 'delivered')
@@ -107,4 +126,25 @@ export async function processSes(req: Request): Promise<Response> {
     else if (n.notificationType === 'Complaint') await applyDeliveryEvent(env, db, msg, 'complained')
   })
   return text('ok')
+}
+
+// ---------------------------------------------------------------- Email: inbound replies -> shared inbox
+/** Resend's webhook carries only the envelope (from, subject, ids); the body is fetched from the receiving API. Null when it cannot be read. */
+async function fetchResendInboundBody(apiKey: string, emailId: string): Promise<string | null> {
+  try {
+    const res = await httpFetch(`https://api.resend.com/emails/receiving/${encodeURIComponent(emailId)}`, { headers: { Authorization: `Bearer ${apiKey}` } })
+    if (!res.ok) return null
+    const j = (await res.json()) as { text?: string | null; html?: string | null }
+    return j.text ?? (j.html ? stripHtml(j.html) : null)
+  } catch {
+    return null
+  }
+}
+
+async function storeInboundEmail(ownDomain: string, db: ReturnType<typeof getDb>, m: { from?: string; subject?: string; externalId: string; at: Date; body: () => Promise<string | null> }): Promise<void> {
+  const from = parseAddress(m.from)
+  if (!from.email) return
+  if (ownDomain && from.email.endsWith(`@${ownDomain.toLowerCase()}`)) return // our own mail (a loop or a copy of what we sent)
+  const text = clipInbound(stripQuotedReply((await m.body()) ?? '')) ?? clipInbound(m.subject) ?? '(no text)'
+  await recordInboundMessage(db, { channel: 'email', email: from.email, name: from.name, text, subject: m.subject ?? null, externalId: m.externalId, at: Number.isNaN(m.at.getTime()) ? new Date() : m.at, source: 'email' })
 }

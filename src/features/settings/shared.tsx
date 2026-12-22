@@ -5,7 +5,10 @@ import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+import { ErrorState } from '@/components/app/error-state'
 import { Field } from '@/components/app/field'
+import { Skeleton } from '@/components/ui/skeleton'
+import type { GroupForm } from './useSettingsGroup'
 import { SimpleSelect } from '@/components/app/simple-select'
 import { cn } from '@/lib/utils'
 
@@ -95,3 +98,33 @@ export function CodeBlock({ children, className }: { children: ReactNode; classN
 }
 
 export const saved = (what: string) => () => toast.success(`${what} saved`)
+
+/** Skeleton while a settings group loads, an error with retry if it fails, otherwise the form. */
+export function GroupGate<T>({ form, children }: { form: Pick<GroupForm<T>, 'loading' | 'error' | 'reload' | 'value'>; children: (value: T) => ReactNode }) {
+  if (form.loading) {
+    return (
+      <div className="space-y-6" aria-busy="true" aria-label="Loading settings">
+        <Skeleton className="h-56 w-full" />
+        <Skeleton className="h-40 w-full" />
+      </div>
+    )
+  }
+  if (form.error || form.value === null) {
+    return <Card><ErrorState title="Could not load these settings" description={form.error ?? undefined} onRetry={form.reload} /></Card>
+  }
+  return <>{children(form.value)}</>
+}
+
+/** Save bar for a settings group: unsaved / saving / saved / error feedback and the explicit Save button. */
+export function SaveBar({ form }: { form: Pick<GroupForm<unknown>, 'dirty' | 'saving' | 'saveError' | 'savedAt' | 'save' | 'discard'> }) {
+  const { dirty, saving, saveError, savedAt } = form
+  return (
+    <div className="sticky bottom-4 z-10 flex flex-wrap items-center justify-end gap-3 rounded-lg border bg-card px-4 py-3">
+      <p role="status" aria-live="polite" className={cn('mr-auto text-sm', saveError ? 'text-destructive' : 'text-muted-foreground')}>
+        {saving ? 'Saving…' : saveError ?? (dirty ? 'You have unsaved changes' : savedAt ? 'All changes saved' : 'No changes yet')}
+      </p>
+      {dirty && <Button variant="ghost" disabled={saving} onClick={form.discard}>Discard</Button>}
+      <Button disabled={!dirty || saving} onClick={() => void form.save()}>{saving ? 'Saving…' : 'Save changes'}</Button>
+    </div>
+  )
+}

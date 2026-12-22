@@ -2,7 +2,6 @@ import {
   Clock, GitBranch, Hourglass, LogOut, Send, Shuffle, UserCog, Webhook, Zap,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import type { Journey } from '@/data/types'
 
 export type BlockType =
   | 'trigger' | 'send' | 'wait' | 'wait-event' | 'condition'
@@ -97,41 +96,70 @@ export interface JourneySettings {
   quietEnd: string
 }
 
-export const defaultSettings = (entryType: EntryType = 'event'): JourneySettings => ({
-  entryType,
-  event: 'Added to Cart',
-  oneTimeDate: '2026-12-26',
-  oneTimeTime: '12:00',
-  periodicFreq: 'daily',
-  periodicDay: 'Monday',
-  periodicTime: '12:00',
-  allowWhileInOther: true,
-  allowReentry: false,
-  reentryAmount: 30,
-  reentryUnit: 'days',
-  segmentMode: 'everyone',
-  segmentId: '',
-  ruleGroups: [],
-  goalEvent: 'Complete Order',
-  goalWindowAmount: 1,
-  goalWindowUnit: 'days',
-  exitEvents: ['Complete Order'],
-  exitOnGoal: true,
-  startDate: '2026-12-21',
-  endDate: '',
-  timezone: 'Asia/Karachi',
-  quietHoursOn: true,
-  quietStart: '22:00',
-  quietEnd: '09:00',
-})
+const pad2 = (n: number) => String(n).padStart(2, '0')
+const isoOf = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
 
-export interface JourneyRecord extends Journey {
+/** Defaults for a new journey. Call from an event handler or state initialiser (it reads the clock). */
+export const defaultSettings = (entryType: EntryType = 'event'): JourneySettings => {
+  const now = new Date()
+  return {
+    entryType,
+    event: 'Added to Cart',
+    oneTimeDate: isoOf(new Date(now.getTime() + 3 * 86_400_000)),
+    oneTimeTime: '12:00',
+    periodicFreq: 'daily',
+    periodicDay: 'Monday',
+    periodicTime: '12:00',
+    allowWhileInOther: true,
+    allowReentry: false,
+    reentryAmount: 30,
+    reentryUnit: 'days',
+    segmentMode: 'everyone',
+    segmentId: '',
+    ruleGroups: [],
+    goalEvent: 'Complete Order',
+    goalWindowAmount: 1,
+    goalWindowUnit: 'days',
+    exitEvents: ['Complete Order'],
+    exitOnGoal: true,
+    startDate: isoOf(now),
+    endDate: '',
+    timezone: 'Asia/Karachi',
+    quietHoursOn: true,
+    quietStart: '22:00',
+    quietEnd: '09:00',
+  }
+}
+
+export type JourneyStatus = 'draft' | 'active' | 'paused' | 'archived'
+
+/** One row of the journeys list (GET /api/admin/journeys). */
+export interface JourneySummary {
+  id: string
+  name: string
+  type: EntryType
+  status: JourneyStatus
+  unpublishedChanges: boolean
+  trigger: string
+  nextRun?: string // "yyyy-MM-dd HH:mm" in the journey's time zone
+  start: string
+  end?: string
+  createdBy: string
+  entered: number
+  converted: number
+  revenue: number
+  ctr: number
+  cvr: number
+  templateId?: string
+  aiPrompt?: string
+}
+
+/** One journey with its graph (GET /api/admin/journeys/:id). `draftFlow` exists while a live journey has unpublished edits. */
+export interface JourneyRecord extends JourneySummary {
   settings: JourneySettings
   flow: FlowGraph
   draftFlow?: FlowGraph
   wizardStep: number // 0 = type chosen, 1..6 = last completed step
-  templateId?: string
-  aiPrompt?: string
 }
 
 export interface Issue { nodeId?: string; severity: 'error' | 'warning'; message: string }
@@ -140,3 +168,25 @@ export interface NodeCounts {
   reached: number; waiting: number; moved: number
   sent: number; delivered: number; clicked: number; converted: number; dropped: number
 }
+
+/** GET /api/admin/journeys/:id/report. Zeros while nobody has entered. */
+export interface JourneyReport {
+  journeyId: string
+  status: JourneyStatus
+  totals: {
+    entered: number; active: number; completed: number; exited: number; failed: number; converted: number
+    sent: number; delivered: number; clicked: number; revenue: number; cost: number; ctr: number | null; cvr: number | null
+  }
+  daily: { day: string; entered: number; exited: number; converted: number; rate: number }[]
+  nodes: Record<string, NodeCounts>
+  exitReasons: { reason: string; count: number }[]
+}
+
+/** GET /api/admin/journeys/options: pickers read from the segments, templates and event tables. */
+export interface JourneyOptions {
+  segments: { id: string; name: string; description: string | null; size: number; reach: Record<string, number> }[]
+  templates: LibraryTemplate[]
+  events: string[]
+  customers: number
+}
+export interface LibraryTemplate { id: string; name: string; channel: string; subject: string | null; preview: string; status: string | null }

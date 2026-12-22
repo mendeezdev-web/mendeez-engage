@@ -50,6 +50,17 @@ export interface Env {
   /** Optional: existing chatbot that answers first and hands over to a person (receives inbound WhatsApp messages). */
   CHATBOT_FORWARD_URL?: string
   CHATBOT_FORWARD_SECRET?: string
+  // --- Instagram DMs, Facebook Messenger and website live chat (reply-only inbox channels; every value optional)
+  /** Any string you choose; paste it in the Meta webhook configuration (GET handshake of /api/webhooks/meta-social). */
+  META_SOCIAL_VERIFY_TOKEN?: string
+  META_PAGE_ID?: string
+  /** Page access token: sends Messenger / Instagram replies and reads the sender's name. */
+  META_PAGE_ACCESS_TOKEN?: string
+  /** Meta app secret for X-Hub-Signature-256 (falls back to WA_APP_SECRET: often the same Meta app). */
+  META_APP_SECRET?: string
+  IG_BUSINESS_ACCOUNT_ID?: string
+  /** 'true' switches the live-chat widget and its public endpoints on. */
+  LIVECHAT_ENABLED?: string
   // --- Scheduling / queue worker
   /** Shared secret for /api/cron/* and /api/queue/drain (sent by pg_net as `Authorization: Bearer`). */
   CRON_SECRET: string

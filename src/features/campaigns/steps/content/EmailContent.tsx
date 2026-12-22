@@ -10,7 +10,8 @@ import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@/components/ui/input-group'
 import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { EMAIL_DOMAIN, getTemplate } from '../../data'
+import { useCampaignOptions } from '../../api'
+import { EMAIL_DOMAIN } from '../../data'
 import { Field, MergeTagMenu, Panel, insertAtCaret } from '../../kit'
 import PreviewTestDialog, { TestSend } from '../PreviewTest'
 import TemplatePicker from '../TemplatePicker'
@@ -26,7 +27,7 @@ export default function EmailContent({ draft, errors, patch }: StepProps) {
   const subjectRef = useRef<HTMLInputElement>(null)
   const preRef = useRef<HTMLInputElement>(null)
   const setEmail = (p: Partial<typeof e>) => patch('content', { email: { ...e, ...p } })
-  const template = getTemplate(draft.content.templateId)
+  const template = useCampaignOptions().getTemplate(draft.content.templateId)
 
   function insert(which: 'subject' | 'preheader', tag: string) {
     const el = which === 'subject' ? subjectRef.current : preRef.current

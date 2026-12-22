@@ -1,43 +1,69 @@
 "use client"
 
-import { TODAY_ISO } from '@/lib/dates'
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
+import Link from 'next/link'
 import { CalendarPlus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
+import { ChannelBadge } from '@/components/app/channel'
 import { ChannelPicker } from '@/components/app/channel-picker'
 import { EmptyState } from '@/components/app/empty-state'
 import { Field } from '@/components/app/field'
 import { SectionCard } from '@/components/app/section-card'
+import { SimpleSelect } from '@/components/app/simple-select'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { countdownLabel, daysUntil, defaultOccasions, fmtDate, type Occasion } from './data'
+import { api } from '@/lib/api-client'
+import { countdownLabel, daysUntil, fmtDate, fmtWhen, type HomeSummary, type Occasion } from './data'
 import { textProps } from './urdu'
-import { SimpleSelect } from '@/components/app/simple-select'
 
-export function ComingUp() {
-  const [items, setItems] = useState<Occasion[]>(defaultOccasions)
+const CALENDAR = '/api/admin/settings/calendar'
+
+/** Scheduled campaigns and journeys (read from the database), then calendar occasions with a countdown. */
+export function ComingUp({ summary, onChanged }: { summary: HomeSummary; onChanged: () => void }) {
   const [showAll, setShowAll] = useState(false)
+  const { today, upcoming, occasions } = summary
+  const visible = showAll ? occasions : occasions.slice(0, 5)
 
-  const sorted = useMemo(() => [...items].sort((a, b) => a.date.localeCompare(b.date)).filter((o) => daysUntil(o.date) >= 0), [items])
-  const visible = showAll ? sorted : sorted.slice(0, 5)
-  const add = (o: Occasion) => setItems((cur) => [...cur, o])
+  const remove = async (o: Occasion) => {
+    const r = await api.del(`${CALENDAR}/${o.id}`)
+    if (!r.ok) return toast.error(r.error)
+    toast.success(`Removed ${o.name}`)
+    onChanged()
+  }
 
   return (
     <SectionCard
       flush
       title="Coming up"
-      description="Plan campaigns early for upcoming occasions"
-      action={<AddDateDialog onAdd={add} />}
-      footer={sorted.length > 5 ? <Button variant="ghost" className="w-full" onClick={() => setShowAll((s) => !s)}>{showAll ? 'Show fewer' : `Show all ${sorted.length}`}</Button> : undefined}
+      description="Scheduled sends and dates to plan campaigns for"
+      action={<AddDateDialog onAdded={onChanged} />}
+      footer={occasions.length > 5 ? <Button variant="ghost" className="w-full" onClick={() => setShowAll((s) => !s)}>{showAll ? 'Show fewer' : `Show all ${occasions.length}`}</Button> : undefined}
     >
+      {upcoming.length > 0 && (
+        <div>
+          <h3 className="px-4 pt-3 pb-1 text-xs font-medium text-muted-foreground">Scheduled to send</h3>
+          <ul className="divide-y">
+            {upcoming.map((u) => (
+              <li key={`${u.kind}-${u.id}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5">
+                <div className="min-w-0 flex-1 basis-48">
+                  <Link href={u.kind === 'campaign' ? `/campaigns/${u.id}` : `/journeys/${u.id}`} {...textProps(u.name, 'block truncate text-sm font-medium underline-offset-4 hover:underline')}>{u.name}</Link>
+                  <p className="text-xs text-muted-foreground tabular-nums">{fmtWhen(u.at)} · {u.detail}</p>
+                </div>
+                {u.channel && <ChannelBadge channel={u.channel} />}
+              </li>
+            ))}
+          </ul>
+          <h3 className="border-t px-4 pt-3 pb-1 text-xs font-medium text-muted-foreground">Dates</h3>
+        </div>
+      )}
       {visible.length === 0 ? (
-        <EmptyState icon={CalendarPlus} title="No upcoming dates" description="Add a launch, sale or outlet opening and it appears here with a countdown." action={<AddDateDialog onAdd={add} label="Add your first date" />} />
+        <EmptyState icon={CalendarPlus} title="No upcoming dates" description="Add a launch, sale or outlet opening and it appears here with a countdown." action={<AddDateDialog onAdded={onChanged} label="Add your first date" />} />
       ) : (
         <ul className="divide-y">
           {visible.map((o) => {
-            const n = daysUntil(o.date)
+            const n = daysUntil(o.date, today)
             return (
               <li key={o.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
                 <p className="w-16 shrink-0 tabular-nums">
@@ -45,17 +71,16 @@ export function ComingUp() {
                 </p>
                 <div className="min-w-0 flex-1 basis-48">
                   <div className="flex flex-wrap items-center gap-2">
-                    <p {...textProps(o.name, "truncate text-sm font-medium")}>{o.name}</p>
-                    {o.custom && <Badge variant="outline">Custom</Badge>}
-                    {o.kind === 'Sale' && <Badge variant="secondary">Sale</Badge>}
+                    <p {...textProps(o.name, 'truncate text-sm font-medium')}>{o.name}</p>
+                    {!o.builtin && <Badge variant="outline">Custom</Badge>}
                     {n <= 14 && <Badge variant="warning">Plan now</Badge>}
                   </div>
-                  <p className="text-xs text-muted-foreground tabular-nums">{fmtDate(o.date)} · {countdownLabel(n)}{o.note ? ` · ${o.note}` : ''}</p>
+                  <p className="text-xs text-muted-foreground tabular-nums">{fmtDate(o.date)} · {countdownLabel(n)}</p>
                 </div>
                 <div className="flex items-center gap-1">
                   <ChannelPicker trigger={<Button variant="outline" aria-label={`Plan a campaign for ${o.name}`}>Plan campaign</Button>} />
-                  {o.custom && (
-                    <Button variant="ghost" size="icon" aria-label={`Remove ${o.name}`} onClick={() => { setItems((cur) => cur.filter((x) => x.id !== o.id)); toast.success(`Removed ${o.name}`) }}>
+                  {!o.builtin && (
+                    <Button variant="ghost" size="icon" aria-label={`Remove ${o.name}`} onClick={() => void remove(o)}>
                       <Trash2 />
                     </Button>
                   )}
@@ -69,26 +94,30 @@ export function ComingUp() {
   )
 }
 
-function AddDateDialog({ onAdd, label = 'Add date' }: { onAdd: (o: Occasion) => void; label?: string }) {
+function AddDateDialog({ onAdded, label = 'Add date' }: { onAdded: () => void; label?: string }) {
   const [open, setOpen] = useState(false)
   const [name, setName] = useState('')
   const [date, setDate] = useState('')
-  const [kind, setKind] = useState<Occasion['kind']>('Custom')
+  const [recurring, setRecurring] = useState('no')
+  const [busy, setBusy] = useState(false)
   const [error, setError] = useState<{ name?: string; date?: string }>({})
 
-  const save = () => {
+  const save = async () => {
     const e: typeof error = {}
     if (!name.trim()) e.name = 'Enter a name for this date.'
     if (!date) e.date = 'Pick a date.'
-    else if (daysUntil(date) < 0) e.date = 'Pick a date that has not passed yet.'
     setError(e)
     if (Object.keys(e).length) return
-    onAdd({ id: `custom-${crypto.randomUUID()}`, name: name.trim(), date, kind, custom: true })
+    setBusy(true)
+    const r = await api.post(CALENDAR, { name: name.trim(), date, recurring: recurring === 'yearly' })
+    setBusy(false)
+    if (!r.ok) return toast.error(r.error)
     toast.success(`Added ${name.trim()} to the calendar`)
     setName('')
     setDate('')
-    setKind('Custom')
+    setRecurring('no')
     setOpen(false)
+    onAdded()
   }
 
   return (
@@ -97,21 +126,21 @@ function AddDateDialog({ onAdd, label = 'Add date' }: { onAdd: (o: Occasion) => 
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Add your own date</DialogTitle>
-          <DialogDescription>Add a launch, outlet opening or sale. It appears here with a countdown.</DialogDescription>
+          <DialogDescription>Add a launch, outlet opening or sale. It is saved to the shared calendar (Settings, Calendar). Only admins can change the calendar.</DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
           <Field label="Name" error={error.name}>
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Spring collection launch" aria-invalid={!!error.name} {...textProps(name)} />
           </Field>
           <Field label="Date" error={error.date}>
-            <Input type="date" value={date} min={TODAY_ISO} onChange={(e) => setDate(e.target.value)} aria-invalid={!!error.date} />
+            <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-invalid={!!error.date} />
           </Field>
-          <Field label="Type">
-            <SimpleSelect aria-label="Type" className="w-full" value={kind} onChange={(v) => setKind(v as Occasion['kind'])} options={[{ value: 'Custom', label: 'Custom date' }, { value: 'Sale', label: 'Sale' }, { value: 'Occasion', label: 'Occasion' }]} />
+          <Field label="Repeats">
+            <SimpleSelect aria-label="Repeats" className="w-full" value={recurring} onChange={setRecurring} options={[{ value: 'no', label: 'Does not repeat' }, { value: 'yearly', label: 'Every year' }]} />
           </Field>
         </div>
         <DialogFooter>
-          <Button onClick={save}>Add to calendar</Button>
+          <Button onClick={() => void save()} disabled={busy}>Add to calendar</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

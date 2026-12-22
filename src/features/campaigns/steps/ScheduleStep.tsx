@@ -7,6 +7,7 @@ import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { fmtNum } from '@/lib/format'
 import { RULE_DEFAULTS } from '@/data/rates'
+import { useCampaignOptions } from '../api'
 import { ORDER_STAGES, TIME_ZONES, TRIGGER_EVENTS, scheduleLine, typeMeta } from '../data'
 import { Field, Panel, Setting } from '../kit'
 import type { StepProps } from './types'
@@ -34,7 +35,9 @@ export default function ScheduleStep({ draft, errors, patch, audience }: StepPro
   const set = (p: Partial<typeof s>) => patch('schedule', p)
   const type = draft.type!
   const versionLabel = draft.channel === 'email' ? 'subject line' : 'opening line'
-  const needsApproval = audience > s.approvalThreshold
+  const policy = useCampaignOptions().approvalThreshold
+  const limit = Math.min(s.approvalThreshold, policy)
+  const needsApproval = audience > limit
   const remaining = Math.round(audience * (1 - s.abSplit / 100))
 
   return (
@@ -172,10 +175,10 @@ export default function ScheduleStep({ draft, errors, patch, audience }: StepPro
           {needsApproval ? (
             <Alert>
               <AlertTitle>Approval required</AlertTitle>
-              <AlertDescription>Your audience of {fmtNum(audience)} is above {fmtNum(s.approvalThreshold)}. Publishing will send this campaign to a manager for approval.</AlertDescription>
+              <AlertDescription>Your audience of {fmtNum(audience)} is above {fmtNum(limit)}. Publishing will send this campaign to a manager for approval.</AlertDescription>
             </Alert>
           ) : (
-            <p className="text-sm text-muted-foreground">Your audience of {fmtNum(audience)} is within the limit, so it sends without approval.</p>
+            <p className="text-sm text-muted-foreground">Your audience of {fmtNum(audience)} is within the limit, so it sends without approval (people in the marketing executive role always need a manager's approval).</p>
           )}
         </Panel>
       </div>

@@ -1,14 +1,13 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { appendAfter, deleteNode, insertOnEdge, mkEdge, validateGraph } from './graph'
+import { setLibraryTemplates } from './registry'
 import { getFlowTemplate } from './templates'
 import type { FlowGraph, FlowNode } from './types'
 
-vi.mock('@/data/collections', () => ({
-  templates: [
-    { id: 'tp1', channel: 'whatsapp', name: 'Approved fixture', status: 'approved' },
-    { id: 'tp2', channel: 'whatsapp', name: 'Pending fixture', status: 'pending' },
-  ],
-}))
+setLibraryTemplates([
+  { id: 'tp1', channel: 'whatsapp', name: 'Approved fixture', status: 'approved', subject: null, preview: '' },
+  { id: 'tp2', channel: 'whatsapp', name: 'Pending fixture', status: 'pending', subject: null, preview: '' },
+])
 
 const n = (id: string, type: FlowNode['type'], config = {}): FlowNode => ({ id, type, config })
 const ok = <T extends object>(r: T | { error: string }): T => { if ('error' in r) throw new Error(r.error); return r }
@@ -42,6 +41,9 @@ describe('validateGraph', () => {
   it('flags WhatsApp sends using a non-approved template', () => {
     expect(msgs([n('s', 'send', { channel: 'whatsapp', templateId: 'tp2' })]).some((m) => m.includes('approved'))).toBe(true)
     expect(msgs([n('s', 'send', { channel: 'whatsapp', templateId: 'tp1' })]).some((m) => m.includes('approved'))).toBe(false)
+  })
+  it('flags a WhatsApp send with no library template at all', () => {
+    expect(msgs([n('s', 'send', { channel: 'whatsapp', body: 'free text' })]).some((m) => m.includes('approved'))).toBe(true)
   })
   it('flags invalid webhook payload JSON', () => {
     const w = (payload: string) => msgs([n('w', 'webhook', { url: 'https://a.example', payload })]).some((m) => m.includes('JSON'))

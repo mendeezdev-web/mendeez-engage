@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { TODAY } from '@/lib/dates'
-import { OPT_OUT_LINE, emptyDraft, scheduleLine, smsStats, validateSchedule, type CampaignDraft } from './data'
+import { OPT_OUT_LINE, emptyDraft, mergeDraft, reachFor, scheduleLine, smsStats, validateContent, validateSchedule, validateStep, waVarsFromTemplate, type CampaignDraft } from './data'
 
 const parts = (t: string) => smsStats(t, false).parts
 
@@ -51,5 +51,51 @@ describe('attribution defaults', () => {
   it('is 1 day after view and 7 after click', () => {
     const g = emptyDraft('email').goals
     expect([g.viewDays, g.clickDays]).toEqual([1, 7])
+  })
+})
+
+describe('mergeDraft', () => {
+  it('lays a stored draft over the defaults and keeps defaults for missing keys', () => {
+    const base = emptyDraft('sms')
+    const stored = { name: 'Saved', type: 'event', segment: { segmentId: 'abc' }, content: { sms: { text: 'Hello' } } }
+    const d = mergeDraft(base, stored)
+    expect(d.name).toBe('Saved')
+    expect(d.type).toBe('event')
+    expect(d.segment).toEqual({ segmentId: 'abc', smartSend: true })
+    expect(d.content.sms).toEqual({ text: 'Hello', optOut: true, testNumbers: '' })
+    expect(d.schedule.timeZone).toBe('Asia/Karachi')
+  })
+  it('replaces arrays instead of merging them', () => {
+    const d = mergeDraft(emptyDraft('push'), { content: { push: { actions: [{ label: 'Shop', url: 'https://x.pk' }] } } })
+    expect(d.content.push.actions).toHaveLength(1)
+  })
+})
+
+describe('segments and templates come from the server', () => {
+  const seg = { id: 's', name: 'VIP', description: '', rules: [], size: 100, reach: { email: 10, sms: 20, whatsapp: 30, push: 5 }, trend: [], updatedAt: '' }
+  it('reach is per channel; pop-ups use the segment size; no segment means nobody', () => {
+    expect(reachFor(seg, 'sms')).toBe(20)
+    expect(reachFor(seg, 'popup')).toBe(100)
+    expect(reachFor(undefined, 'email')).toBe(0)
+  })
+  it('step 0 needs a reachable segment', () => {
+    const d = emptyDraft('sms')
+    expect(validateStep(0, d, [seg], []).segment).toBeTruthy()
+    d.segment.segmentId = 's'
+    expect(validateStep(0, d, [seg], [])).toEqual({})
+    expect(validateStep(0, d, [{ ...seg, reach: { ...seg.reach, sms: 0 } }], []).segment).toMatch(/no reachable/)
+  })
+  it('a WhatsApp template must exist and be approved', () => {
+    const d = emptyDraft('whatsapp')
+    expect(validateContent(d, []).template).toMatch(/No content/)
+    d.content.whatsapp.templateId = 't1'
+    expect(validateContent(d, []).template).toMatch(/no longer exists/)
+    const t = { id: 't1', name: 'n', channel: 'whatsapp' as const, folder: '', language: 'English' as const, status: 'pending' as const, preview: '', updatedAt: '' }
+    expect(validateContent(d, [t]).template).toMatch(/approved by Meta/)
+    expect(validateContent(d, [{ ...t, status: 'approved' }]).template).toBeUndefined()
+  })
+  it('maps the variables stored on a WhatsApp template for the preview', () => {
+    expect(waVarsFromTemplate({ variables: [{ key: '1', field: 'customer.name', fallback: 'there' }] })).toEqual({ '{{1}}': { field: 'Customer name', fallback: 'there' } })
+    expect(waVarsFromTemplate(undefined)).toEqual({})
   })
 })

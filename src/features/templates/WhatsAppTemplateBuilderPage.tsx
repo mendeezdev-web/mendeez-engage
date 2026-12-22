@@ -1,9 +1,9 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
-import { AlertTriangle, ArrowLeft, Check, CheckCircle2, ExternalLink, FileText, Phone, Play, Plus, Reply, Save, Send, ShieldCheck, Trash2, XCircle } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Check, CheckCircle2, ExternalLink, FileText, Phone, Play, Plus, RefreshCw, Reply, Save, ShieldCheck, Trash2, XCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import { PageHeader } from '@/components/app/page-header'
 import { PhoneMockup } from '@/components/app/phone-mockup'
@@ -12,65 +12,56 @@ import { StatusBadge } from '@/components/app/status-badge'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Textarea } from '@/components/ui/textarea'
+import { api } from '@/lib/api-client'
 import { fmtNum, fmtRs } from '@/lib/format'
-import { customers, customerVars, defaultTestNumbers, sampleVars, starterTemplates } from './data'
+import { templateUrl, waFromRow, waToPayload, type TemplateFull } from './api'
+import { customers, customerVars, sampleVars } from './data'
 import { EditorContext, type Upload } from './email/context'
 import { ImagePicker } from './email/ImagePicker'
-import { useDraft, useHistory } from './history'
+import { useHistory } from './history'
 import { uid } from './merge'
-import { DraftWarning, SaveStatus, hasUrdu, TemplateGate } from './chrome'
-import { Field, SegField, SelectField, clockNow, readDataUrl } from './ui'
-import { checkWa, estCost, fillWa, VAR_FIELDS, varsOf, waForTemplate, type HeaderType, type WaButton, type WaTemplate } from './whatsapp/model'
+import { SaveStatus, TemplateLoader, hasUrdu } from './chrome'
+import { useTemplateSave } from './save'
+import { Field, SegField, SelectField, readDataUrl } from './ui'
+import { checkWa, estCost, fillWa, VAR_FIELDS, varsOf, blankWa, type HeaderType, type WaButton, type WaTemplate } from './whatsapp/model'
 
 export default function WhatsAppTemplateBuilderPage() {
   const { id } = useParams<{ id: string }>()
-  return <TemplateGate id={id}><Builder key={id} id={id} /></TemplateGate>
+  return <TemplateLoader id={id} channel="whatsapp">{(row) => <Builder key={id} row={row} />}</TemplateLoader>
 }
 
 const RISK_STYLE = { high: 'destructive', medium: 'outline', low: 'secondary' } as const
 
-function Builder({ id }: { id: string }) {
-  const h = useHistory<WaTemplate>(() => waForTemplate(id))
-  const t = h.state
-  const [loaded, setLoaded] = useState(false)
-  const [loadFailed, setLoadFailed] = useState(false)
+/** What the database (and Meta, through it) says about this template. The editor never decides these. */
+interface Remote { status: WaTemplate['status']; rejectionReason?: string; waTemplateName: string | null; waMetaId: string | null }
+const remoteOf = (r: TemplateFull | null): Remote => ({ status: r ? waFromRow(r).status : 'draft', rejectionReason: r?.rejectReason ?? undefined, waTemplateName: r?.waTemplateName ?? null, waMetaId: r?.waMetaId ?? null })
+
+function Builder({ row }: { row: TemplateFull | null }) {
+  const h = useHistory<WaTemplate>(() => (row ? waFromRow(row) : blankWa()))
+  const [remote, setRemote] = useState<Remote>(() => remoteOf(row))
+  const [folder] = useState(row?.folder ?? 'Campaigns')
+  const t = useMemo<WaTemplate>(() => ({ ...h.state, status: remote.status, rejectionReason: remote.rejectionReason }), [h.state, remote])
   const [uploads, setUploads] = useState<Upload[]>([])
   const [profile, setProfile] = useState('sample')
   const [submitOpen, setSubmitOpen] = useState(false)
-  const [testOpen, setTestOpen] = useState(false)
-  const [numbers, setNumbers] = useState<string[]>(defaultTestNumbers)
-  const [picked, setPicked] = useState<string[]>([])
-  const [newNum, setNewNum] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState<string | null>(null)
+  const [refreshing, setRefreshing] = useState(false)
   const bodyRef = useRef<HTMLTextAreaElement>(null)
+  const save = useTemplateSave({ channel: 'whatsapp', initialId: row?.id ?? null, enabled: remote.status === 'draft' || remote.status === 'rejected', build: () => waToPayload(h.state, folder), deps: [h.state, folder] })
+  const applyRemote = (r: TemplateFull) => setRemote(remoteOf(r))
 
   const set = (patch: Partial<WaTemplate>, key?: string) => h.set((d) => ({ ...d, ...patch }), key)
   const setHeader = (patch: Partial<WaTemplate['header']>) => set({ header: { ...t.header, ...patch } }, 'header:' + Object.keys(patch)[0])
-
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(`engage:wa:${id}`)
-      if (raw) h.reset(JSON.parse(raw) as WaTemplate)
-      const n = localStorage.getItem('engage:wa-test-numbers')
-      if (n) setNumbers(JSON.parse(n))
-    } catch { setLoadFailed(true) }
-    setLoaded(true)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id])
-  const lastSaved = useDraft(loaded, `engage:wa:${id}`, () => ({
-    value: t,
-    tpl: id.startsWith('new') ? { id, name: t.name, channel: 'whatsapp', folder: 'Campaigns', language: t.language, preview: t.body, updatedAt: new Date().toISOString().slice(0, 10) } : undefined,
-  }), [t])
 
   const vars = useMemo(() => varsOf(t), [t])
   const check = useMemo(() => checkWa(t), [t])
   const values = useMemo(() => profile === 'sample' ? sampleVars : customerVars(customers.find((c) => c.id === profile) ?? null), [profile])
   const locked = t.status === 'pending' || t.status === 'approved'
-  const baseName = starterTemplates.find((x) => x.id === id)?.name ?? 'New WhatsApp template'
   const rtl = t.language === 'Urdu' || hasUrdu(t.body)
   const editable = t.status !== 'pending'
 
@@ -97,24 +88,31 @@ function Builder({ id }: { id: string }) {
     readDataUrl(file, (url) => { setUploads((u) => [{ id: uid('u'), name: file.name, url }, ...u]); setHeader({ url, filename: file.name }) })
   }
 
-  const submit = () => {
+  const submit = async () => {
     const errors = check.findings.filter((f) => f.level === 'high')
     if (errors.length) { toast.error(`Fix ${errors.length} problem${errors.length > 1 ? 's' : ''} before submitting`, { description: errors[0].title }); setSubmitOpen(false); return }
-    set({ status: 'pending', rejectionReason: undefined, submittedAt: new Date().toISOString().slice(0, 10) + ' ' + clockNow().slice(0, 5) })
-    setSubmitOpen(false)
-    toast.success('Marked as submitted', { description: 'Meta reviews it once WhatsApp is connected under Settings. The status updates here when Meta answers.' })
+    setSubmitting(true); setSubmitError(null)
+    const savedId = await save.saveNow() // Meta must receive exactly what is in the database
+    if (!savedId) { setSubmitError('The draft could not be saved, so nothing was sent to Meta. Fix the save error and try again.'); setSubmitting(false); return }
+    const r = await api.post<TemplateFull>(`${templateUrl(savedId)}/submit`)
+    setSubmitting(false)
+    if (!r.ok) { setSubmitError(r.error); return } // the template stays a draft
+    applyRemote(r.data); setSubmitOpen(false)
+    toast.success('Submitted to Meta', { description: `Status: ${r.data.status}. Meta decides; the status updates here when it answers.` })
   }
-  const sendTest = () => {
-    if (!picked.length) { toast.error('Pick at least one number'); return }
-    toast.success(`Test sent to ${picked.length} WhatsApp number${picked.length > 1 ? 's' : ''}`, { description: 'Variables are filled from the selected profile. Test messages are not counted in reports.' })
-    setTestOpen(false)
+  const refresh = async () => {
+    if (!save.id) return
+    setRefreshing(true)
+    const r = await api.post<TemplateFull>(`${templateUrl(save.id)}/refresh`)
+    setRefreshing(false)
+    if (!r.ok) { toast.error(r.error); return }
+    applyRemote(r.data); toast.success(`Meta says: ${r.data.status}`)
   }
-  const addNumber = () => {
-    const n = newNum.trim()
-    if (!/^\+?\d[\d\s]{8,}$/.test(n)) { toast.error('Enter a valid phone number with country code'); return }
-    const next = Array.from(new Set([...numbers, n]))
-    setNumbers(next); setPicked([...picked, n]); setNewNum('')
-    try { localStorage.setItem('engage:wa-test-numbers', JSON.stringify(next)) } catch { /* ignore */ }
+  const reopen = async () => {
+    if (!save.id) return
+    const r = await api.patch<TemplateFull>(templateUrl(save.id), { reopen: true })
+    if (!r.ok) { toast.error(r.error); return }
+    applyRemote(r.data)
   }
 
   const reachable = customers.filter((c) => c.phone).length
@@ -131,20 +129,18 @@ function Builder({ id }: { id: string }) {
   return (
     <EditorContext.Provider value={{ uploads, addUpload, savedTimers: [], saveTimer: () => {} }}>
       <PageHeader
-        title={id.startsWith('new') ? 'New WhatsApp template' : baseName}
+        title={save.id ? t.name : 'New WhatsApp template'}
         description="Build a Meta-approved WhatsApp message template with variables, media and buttons."
         actions={
           <>
             <StatusBadge status={t.status} />
-            <SaveStatus at={lastSaved} />
+            <SaveStatus info={save.info} onRetry={() => void save.saveNow()} />
             <Link href="/templates" className={buttonVariants({ variant: 'outline' })}><ArrowLeft /> Templates</Link>
-            <Button variant="outline" onClick={() => setTestOpen(true)}><Send /> Test send</Button>
             <Button disabled={t.status === 'pending' || t.status === 'approved'} onClick={() => { setSubmitOpen(true) }}><ShieldCheck /> Submit for approval</Button>
           </>
         }
       />
-      {loadFailed && <DraftWarning what="WhatsApp template" />}
-      {locked && <Alert className="mb-4"><Check /><AlertTitle>{t.status === 'pending' ? 'Waiting for Meta review' : 'Approved by Meta'}</AlertTitle><AlertDescription>{t.status === 'pending' ? 'This template is locked while Meta reviews it.' : 'Approved templates can be used in campaigns. Editing and re-submitting creates a new review.'}{t.status === 'approved' && <Button size="xs" variant="outline" className="ml-3" onClick={() => set({ status: 'draft' })}>Edit and re-submit</Button>}</AlertDescription></Alert>}
+      {locked && <Alert className="mb-4"><Check /><AlertTitle>{t.status === 'pending' ? 'Waiting for Meta review' : 'Approved by Meta'}</AlertTitle><AlertDescription>{t.status === 'pending' ? 'This template is locked while Meta reviews it.' : 'Approved templates can be used in campaigns. Editing and re-submitting creates a new review.'}{t.status === 'approved' && <Button size="xs" variant="outline" className="ml-3" onClick={() => void reopen()}>Edit and re-submit</Button>}</AlertDescription></Alert>}
       {t.status === 'rejected' && <Alert variant="destructive" className="mb-4"><XCircle /><AlertTitle>Rejected by Meta</AlertTitle><AlertDescription>{t.rejectionReason ?? 'No reason was given.'} Fix the issues below and submit again.</AlertDescription></Alert>}
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
@@ -263,15 +259,19 @@ function Builder({ id }: { id: string }) {
 
           <SectionCard title="Approval status" contentClassName="space-y-3 text-sm">
               <div className="flex items-center justify-between"><span className="text-muted-foreground">Status</span><StatusBadge status={t.status} /></div>
-              {t.submittedAt && <div className="flex items-center justify-between"><span className="text-muted-foreground">Submitted</span><span className="tabular-nums">{t.submittedAt}</span></div>}
+              {remote.waTemplateName && <div className="flex items-center justify-between gap-2"><span className="text-muted-foreground">Name at Meta</span><span className="truncate font-mono text-xs">{remote.waTemplateName}</span></div>}
+              {remote.waMetaId && <div className="flex items-center justify-between gap-2"><span className="text-muted-foreground">Meta ID</span><span className="truncate font-mono text-xs">{remote.waMetaId}</span></div>}
               {t.status === 'rejected' && t.rejectionReason && <p className="rounded-md bg-muted p-2 text-xs">{t.rejectionReason}</p>}
-              {t.status === 'draft' && <p className="text-xs text-muted-foreground">Draft. Submit it to Meta from the button above. Only approved templates can be used in campaigns.</p>}
-              <Button size="sm" variant="ghost" onClick={() => { try { localStorage.setItem(`engage:wa:${id}`, JSON.stringify(t)); toast.success('Draft saved') } catch { /* ignore */ } }}><Save /> Save draft</Button>
+              {t.status === 'draft' && <p className="text-xs text-muted-foreground">Draft. Submit it to Meta from the button above. Only templates Meta has approved can be used in campaigns.</p>}
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="outline" onClick={() => void save.saveNow()} disabled={save.info.state === 'saving' || !(remote.status === 'draft' || remote.status === 'rejected')}><Save /> Save now</Button>
+                {remote.waTemplateName && (remote.status === 'pending' || remote.status === 'rejected') && <Button size="sm" variant="outline" onClick={() => void refresh()} disabled={refreshing}><RefreshCw className={refreshing ? 'animate-spin' : ''} /> Check status with Meta</Button>}
+              </div>
           </SectionCard>
         </div>
       </div>
 
-      <Dialog open={submitOpen} onOpenChange={setSubmitOpen}>
+      <Dialog open={submitOpen} onOpenChange={(o) => { setSubmitOpen(o); if (!o) setSubmitError(null) }}>
         <DialogContent>
           <DialogHeader><DialogTitle>Submit to Meta for approval</DialogTitle><DialogDescription>{check.findings.filter((f) => f.level === 'high').length ? 'There are problems that Meta is likely to reject. You can still go back and fix them.' : 'Your template passed the pre-check. Meta usually replies within minutes to 24 hours.'}</DialogDescription></DialogHeader>
           <div className="space-y-1 text-sm">
@@ -280,21 +280,8 @@ function Builder({ id }: { id: string }) {
             <div className="flex justify-between"><span className="text-muted-foreground">Language</span><span>{t.language}</span></div>
             <div className="flex justify-between"><span className="text-muted-foreground">Rejection risk</span><span className="capitalize">{check.risk}</span></div>
           </div>
-          <DialogFooter><Button variant="outline" onClick={() => setSubmitOpen(false)}>Cancel</Button><Button onClick={submit}>Submit</Button></DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={testOpen} onOpenChange={setTestOpen}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>Send a test on WhatsApp</DialogTitle><DialogDescription>Sent to your own numbers with variables filled from {profile === 'sample' ? 'placeholder values' : customers.find((c) => c.id === profile)?.name}.</DialogDescription></DialogHeader>
-          {t.status !== 'approved' && <Alert><AlertTriangle /><AlertTitle>Not approved yet</AlertTitle><AlertDescription>Meta only delivers approved templates. This test is simulated until the template is approved.</AlertDescription></Alert>}
-          <div className="space-y-1.5">
-            {numbers.map((n) => (
-              <label key={n} className="flex items-center gap-2 text-sm"><Checkbox checked={picked.includes(n)} onCheckedChange={(c) => setPicked(c ? [...picked, n] : picked.filter((x) => x !== n))} /> <span className="tabular-nums">{n}</span></label>
-            ))}
-          </div>
-          <div className="flex gap-2"><Input aria-label="Add a phone number" placeholder="+92 3xx xxxxxxx" value={newNum} onChange={(e) => setNewNum(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addNumber() } }} /><Button variant="outline" onClick={addNumber}><Plus /> Add</Button></div>
-          <DialogFooter><Button onClick={sendTest}><Send /> Send test to {picked.length}</Button></DialogFooter>
+          {submitError && <Alert variant="destructive"><XCircle /><AlertTitle>Not submitted</AlertTitle><AlertDescription>{submitError} Your template is saved as a draft.</AlertDescription></Alert>}
+          <DialogFooter><Button variant="outline" onClick={() => setSubmitOpen(false)}>Cancel</Button><Button onClick={() => void submit()} disabled={submitting}>{submitting ? 'Submitting...' : 'Submit'}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
     </EditorContext.Provider>

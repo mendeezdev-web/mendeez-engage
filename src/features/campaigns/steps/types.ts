@@ -5,7 +5,7 @@ export interface StepProps {
   draft: CampaignDraft
   errors: Errors
   patch: <K extends 'segment' | 'goals' | 'content' | 'schedule'>(key: K, value: Partial<CampaignDraft[K]>) => void
-  customSegments: Segment[]
+  segments: Segment[]
   audience: number
   goToStep: (i: number) => void
 }

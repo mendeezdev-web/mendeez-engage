@@ -1,11 +1,13 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from 'react'
+import Link from 'next/link'
 import { toast } from 'sonner'
-import { CheckCircle2, Inbox as InboxIcon, MessageSquarePlus, PanelRight, RotateCcw, Search, Send, Tag, UserCheck, X } from 'lucide-react'
+import { CheckCircle2, Inbox as InboxIcon, Link2, MessageSquarePlus, PanelRight, RotateCcw, Search, Tag, X } from 'lucide-react'
 import { EmptyState } from '@/components/app/empty-state'
+import { ErrorState } from '@/components/app/error-state'
 import { PageHeader } from '@/components/app/page-header'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { SimpleSelect } from '@/components/app/simple-select'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -18,385 +20,271 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Textarea } from '@/components/ui/textarea'
-import Link from 'next/link'
-import { templates } from '@/data/collections'
+import { api, useApiQuery, withQuery } from '@/lib/api-client'
 import { cn } from '@/lib/utils'
-import { ME, WINDOW_HOURS, allTags, conversations as seed, quickReplies, teamMembers } from './data'
-import type { Conversation, Msg } from './data'
+import { ChannelTag, channelIcon, channelLabel } from './channels'
+import { Composer } from './Composer'
+import { LinkCustomerDialog } from './LinkCustomerDialog'
+import { suggestedTags, type InboxMeta, type ListResponse, type ListRow, type ThreadResponse } from './data'
 import { ProfilePanel } from './ProfilePanel'
-import { InlineText, MessageText } from './urdu'
-import { SimpleSelect } from '@/components/app/simple-select'
+import { ThreadView } from './ThreadView'
+import { InlineText } from './urdu'
+import { usePolled } from './usePolled'
 
-type Filter = 'all' | 'mine' | 'unassigned' | 'bot' | 'closed'
-
+type Tab = 'open' | 'mine' | 'unassigned' | 'bot' | 'closed'
+const TAB_QUERY: Record<Tab, { status: string; assignee?: string }> = {
+  open: { status: 'open,bot' },
+  mine: { status: 'open,bot', assignee: 'me' },
+  unassigned: { status: 'open,bot', assignee: 'none' },
+  bot: { status: 'bot' },
+  closed: { status: 'closed' },
+}
+const PAGE_SIZE = 30
 const initials = (n: string) => n.split(' ').map((p) => p[0]).slice(0, 2).join('')
-const memberName = (id?: string) => teamMembers.find((m) => m.id === id)?.name
+const API = '/api/admin/inbox'
 
-/** Current local time as YYYY-MM-DDTHH:mm, the same shape as message timestamps. Read in effects and handlers only. */
-function nowIso() {
-  const d = new Date()
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`
+function shortTime(at: string, now: Date) {
+  const d = new Date(at)
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
 }
 
-function shortTime(at: string, now: string) {
-  if (!at) return ''
-  if (now && at.slice(0, 10) === now.slice(0, 10)) return at.slice(11, 16)
-  const month = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(at.slice(5, 7)) - 1]
-  return month ? `${Number(at.slice(8, 10))} ${month}` : ''
+function fmtLeft(closesAt: string, now: Date) {
+  const ms = new Date(closesAt).getTime() - now.getTime()
+  return ms <= 0 ? null : { text: `${Math.floor(ms / 3_600_000)}h ${String(Math.floor((ms % 3_600_000) / 60_000)).padStart(2, '0')}m`, soon: ms < 3 * 3_600_000 }
 }
-
-function lastInbound(c: Conversation) {
-  for (let i = c.messages.length - 1; i >= 0; i--) if (c.messages[i].from === 'customer') return c.messages[i].at
-  return undefined
-}
-
-function windowLeft(c: Conversation, now: string) {
-  const last = lastInbound(c)
-  if (!last) return 0
-  const hours = WINDOW_HOURS - (Date.parse(now) - Date.parse(last)) / 3_600_000
-  return Number.isFinite(hours) ? Math.max(0, hours) : 0
-}
-
-function fmtLeft(h: number) {
-  const hh = Math.floor(h)
-  const mm = Math.round((h - hh) * 60)
-  return `${hh}h ${String(mm).padStart(2, '0')}m`
-}
-
-const lastMsg = (c: Conversation): Msg | undefined => c.messages.filter((m) => m.from !== 'system').at(-1) ?? c.messages[c.messages.length - 1]
 
 export default function InboxPage() {
-  const [convs, setConvs] = useState<Conversation[]>(seed)
-  const [selectedId, setSelectedId] = useState<string>('')
-  const [filter, setFilter] = useState<Filter>('all')
+  const [tab, setTab] = useState<Tab>('open')
+  const [channel, setChannel] = useState('all')
   const [tagFilter, setTagFilter] = useState('all')
   const [query, setQuery] = useState('')
-  const [now, setNow] = useState('')
-  const [reply, setReply] = useState('')
-  const [loading, setLoading] = useState(true)
+  const [debounced, setDebounced] = useState('')
+  const [page, setPage] = useState(1)
+  const [selectedKey, setSelectedKey] = useState('')
   const [profileOpen, setProfileOpen] = useState(false)
-  const [templateId, setTemplateId] = useState('')
+  const [linkOpen, setLinkOpen] = useState(false)
   const [newTag, setNewTag] = useState('')
-  const bottom = useRef<HTMLDivElement>(null)
+  const [now, setNow] = useState(() => new Date(0))
+  const readMark = useRef('')
 
-  const selected = convs.find((c) => c.id === selectedId)
+  useEffect(() => { setNow(new Date()); const i = setInterval(() => setNow(new Date()), 60_000); return () => clearInterval(i) }, [])
+  useEffect(() => { const t = setTimeout(() => { setDebounced(query.trim()); setPage(1) }, 300); return () => clearTimeout(t) }, [query])
 
-  useEffect(() => { const t = setTimeout(() => setLoading(false), 350); return () => clearTimeout(t) }, [])
-  useEffect(() => { setNow(nowIso()); const i = setInterval(() => setNow(nowIso()), 60_000); return () => clearInterval(i) }, [])
-  useEffect(() => { bottom.current?.scrollIntoView({ block: 'end' }) }, [selectedId, selected?.messages.length])
+  const meta = useApiQuery<InboxMeta>(`${API}/meta`).data
+  const listUrl = withQuery(`${API}/customers`, { ...TAB_QUERY[tab], channel: channel === 'all' ? undefined : channel, tag: tagFilter === 'all' ? undefined : tagFilter, q: debounced || undefined, page, pageSize: PAGE_SIZE })
+  const list = usePolled<ListResponse>(listUrl, { keepPrevious: true })
+  const thread = usePolled<ThreadResponse>(selectedKey ? `${API}/customers/${selectedKey}` : null)
 
-  function update(id: string, fn: (c: Conversation) => Conversation) {
-    setConvs((l) => l.map((c) => (c.id === id ? fn(c) : c)))
-  }
-  function push(id: string, msg: Omit<Msg, 'id' | 'at'>) {
-    const t = nowIso()
-    setNow(t)
-    update(id, (c) => ({ ...c, messages: [...c.messages, { ...msg, id: `m${c.messages.length + 1}`, at: t }] }))
-  }
+  const rows = list.data?.rows ?? []
+  const counts = list.data?.counts
+  const team = meta?.team ?? []
+  const memberName = (id: string | null) => (id ? team.find((m) => m.id === id)?.name ?? 'Someone' : undefined)
+  const allTags = useMemo(() => [...new Set([...(meta?.tags ?? []), ...suggestedTags])].sort(), [meta?.tags])
+  const filtered = tab !== 'open' || channel !== 'all' || tagFilter !== 'all' || debounced !== ''
+  const noConversationsAtAll = !list.loading && !list.error && !filtered && (list.data?.total ?? 0) === 0
 
-  const counts = useMemo(() => ({
-    all: convs.filter((c) => c.status === 'open').length,
-    mine: convs.filter((c) => c.status === 'open' && c.assignee === ME).length,
-    unassigned: convs.filter((c) => c.status === 'open' && !c.assignee).length,
-    bot: convs.filter((c) => c.status === 'open' && c.handler === 'bot').length,
-    closed: convs.filter((c) => c.status === 'closed').length,
-  }), [convs])
+  // opening a customer marks all their conversations read (once per change of the unread count)
+  const t = thread.data
+  useEffect(() => {
+    if (!t || t.key !== selectedKey || t.unread === 0) return
+    const mark = `${t.key}:${t.unread}`
+    if (readMark.current === mark) return
+    readMark.current = mark
+    void api.post(`${API}/customers/${t.key}/read`).then(() => void list.reload())
+  }, [t, selectedKey, list])
 
-  const list = useMemo(() => convs.filter((c) => {
-    if (filter === 'closed' ? c.status !== 'closed' : c.status === 'closed') return false
-    if (filter === 'mine' && c.assignee !== ME) return false
-    if (filter === 'unassigned' && c.assignee) return false
-    if (filter === 'bot' && c.handler !== 'bot') return false
-    if (tagFilter !== 'all' && !c.tags.includes(tagFilter)) return false
-    const q = query.toLowerCase()
-    return !q || c.name.toLowerCase().includes(q) || c.phone.includes(q) || c.messages.some((m) => m.text.toLowerCase().includes(q))
-  }), [convs, filter, tagFilter, query])
+  function changed() { void thread.reload(); void list.reload() }
 
-  function open(id: string) {
-    setSelectedId(id)
-    setReply('')
-    update(id, (c) => ({ ...c, unread: 0 }))
-  }
-
-  function sendReply() {
-    if (!selected) return
-    const text = reply.trim()
-    if (!text) { toast.error('Message should not be empty'); return }
-    if (!windowOpen) { toast.error('The 24-hour window is closed. Send an approved template instead.'); return }
-    push(selected.id, { from: 'agent', author: memberName(ME), text, status: 'sent' })
-    if (!selected.assignee) update(selected.id, (c) => ({ ...c, assignee: ME }))
-    setReply('')
-  }
-
-  function sendTemplate() {
-    if (!selected) return
-    const tpl = (templates.filter((t) => t.channel === 'whatsapp').find((t) => t.id === templateId) ?? templates.find((t) => t.channel === 'whatsapp'))
-    if (!tpl) return
-    push(selected.id, { from: 'agent', author: memberName(ME), kind: 'template', text: `Template "${tpl.name}": ${tpl.preview}`, status: 'sent' })
-    if (!selected.assignee) update(selected.id, (c) => ({ ...c, assignee: ME }))
-    toast.success('Template sent. The customer can reply to re-open the 24-hour window.')
-  }
-
-  function assign(id: string, member: string) {
-    if (!selected) return
-    const value = member === 'none' ? undefined : member
-    update(id, (c) => ({ ...c, assignee: value }))
-    push(id, { from: 'system', text: value ? `Assigned to ${memberName(value)}` : 'Unassigned' })
-    toast.success(value ? `Assigned to ${memberName(value)}` : 'Conversation unassigned')
-  }
-
-  function toggleTag(id: string, tag: string) {
-    update(id, (c) => ({ ...c, tags: c.tags.includes(tag) ? c.tags.filter((t) => t !== tag) : [...c.tags, tag] }))
-  }
-
-  function addTag(id: string) {
-    const t = newTag.trim()
+  async function patch(body: Record<string, unknown>, ok: string) {
     if (!t) return
-    if (!allTags.includes(t)) allTags.push(t)
-    update(id, (c) => ({ ...c, tags: c.tags.includes(t) ? c.tags : [...c.tags, t] }))
+    const r = await api.patch(`${API}/customers/${t.key}`, body)
+    if (r.ok) { toast.success(ok); changed() } else toast.error(r.error)
+  }
+  const toggleTag = (tag: string) => t && void patch({ tags: t.tags.includes(tag) ? t.tags.filter((x) => x !== tag) : [...t.tags, tag] }, 'Tags updated')
+  function addTag() {
+    const v = newTag.trim()
+    if (!v || !t) return
     setNewTag('')
+    if (!t.tags.includes(v)) void patch({ tags: [...t.tags, v] }, 'Tag added')
   }
-
-  function toggleClosed(c: Conversation) {
-    const closing = c.status === 'open'
-    update(c.id, (x) => ({ ...x, status: closing ? 'closed' : 'open' }))
-    push(c.id, { from: 'system', text: closing ? `Conversation closed by ${memberName(ME)}` : `Conversation re-opened by ${memberName(ME)}` })
-    toast.success(closing ? 'Conversation closed' : 'Conversation re-opened')
-    if (closing && filter !== 'closed') {
-      const next = list.find((x) => x.id !== c.id)
-      if (next) open(next.id)
-    }
+  function toggleClosed() {
+    if (!t) return
+    const closing = t.status !== 'closed'
+    void patch({ status: closing ? 'closed' : 'open' }, closing ? 'Conversation closed' : 'Conversation re-opened')
   }
+  function reset() { setTab('open'); setChannel('all'); setTagFilter('all'); setQuery(''); setPage(1) }
 
-  function takeOver(c: Conversation) {
-    update(c.id, (x) => ({ ...x, handler: 'human', assignee: x.assignee ?? ME }))
-    push(c.id, { from: 'system', text: `Chatbot handed over to ${memberName(c.assignee ?? ME)}` })
-    toast.success('You took over from the chatbot')
-  }
-
-  const left = selected ? windowLeft(selected, now) : 0
-  const windowOpen = left > 0
-  const botActive = selected?.handler === 'bot' && selected.status === 'open'
-  const readOnly = selected?.status === 'closed'
-  const unreadTotal = convs.reduce((s, c) => s + c.unread, 0)
-  const waTemplates = templates.filter((t) => t.channel === 'whatsapp')
-  const tpl = waTemplates.find((x) => x.id === templateId) ?? waTemplates[0]
+  const unreadTotal = counts?.unread ?? 0
+  const name = t ? t.customer.displayName || t.customer.name || t.customer.phone || t.customer.email || 'Unknown sender' : ''
+  const replyOnly = new Set((meta?.channels ?? []).filter((c) => c.replyOnly).map((c) => c.id))
+  const canLink = !!t && t.customer.unlinked && t.conversations.some((c) => replyOnly.has(c.channel))
+  const windows = (t?.channels ?? []).filter((c) => c.windowOpen !== null && (c.conversationId || c.lastInboundAt))
+  const from = (page - 1) * PAGE_SIZE + 1
+  const to = Math.min(page * PAGE_SIZE, list.data?.total ?? 0)
 
   return (
     <div>
       <PageHeader
         title="Inbox"
-        description="All WhatsApp replies in one place, linked to the customer's profile and order history. The chatbot answers first and hands over to a person."
-        actions={<p className="text-sm text-muted-foreground tabular-nums" aria-live="polite">{unreadTotal} unread · {counts.unassigned} unassigned</p>}
+        description="Every customer in one thread across WhatsApp, SMS, email, Instagram, Messenger and website live chat, linked to the profile and order history, including the campaign and order messages we sent. The chatbot answers first and hands over to a person."
+        actions={<p className="text-sm text-muted-foreground tabular-nums" aria-live="polite">{unreadTotal} unread · {counts?.unassigned ?? 0} unassigned</p>}
       />
 
-      {!loading && convs.length === 0 ? (
+      {noConversationsAtAll ? (
         <Card>
           <EmptyState
             icon={InboxIcon}
             className="py-20"
             title="No conversations yet"
-            description="Replies from customers arrive here once WhatsApp is connected."
-            action={<Button variant="outline" nativeButton={false} render={<Link href="/settings/channels" />}>Connect WhatsApp</Button>}
+            description="Messages from customers arrive here once WhatsApp, SMS, email, Instagram, Messenger or live chat is connected."
+            action={<Button variant="outline" nativeButton={false} render={<Link href="/settings/channels" />}>Connect a channel</Button>}
           />
         </Card>
       ) : (
-      <Card className="grid h-[calc(100vh-12rem)] min-h-[520px] grid-cols-[300px_minmax(0,1fr)] gap-0 py-0 xl:grid-cols-[300px_minmax(0,1fr)_300px]">
-        {/* Conversation list */}
+      <Card className="grid h-[calc(100vh-12rem)] min-h-[520px] grid-cols-[320px_minmax(0,1fr)] gap-0 py-0 xl:grid-cols-[320px_minmax(0,1fr)_300px]">
+        {/* Customer list */}
         <div className="flex min-h-0 flex-col border-r">
           <div className="space-y-2 p-3">
             <div className="relative">
               <Search aria-hidden className="pointer-events-none absolute top-2 left-2.5 size-4 text-muted-foreground" />
-              <Input aria-label="Search conversations" className="pl-8" type="search" placeholder="Search name, phone or message" value={query} onChange={(e) => setQuery(e.target.value)} />
+              <Input aria-label="Search conversations" className="pl-8" type="search" placeholder="Search name, phone, email or message" value={query} onChange={(e) => setQuery(e.target.value)} />
             </div>
-            <Tabs value={filter} onValueChange={(v) => setFilter(v as Filter)} aria-label="Conversation filter">
+            <Tabs value={tab} onValueChange={(v) => { setTab(v as Tab); setPage(1) }} aria-label="Conversation filter">
               <TabsList className="w-full">
-                <TabsTrigger value="all">Open <span className="text-muted-foreground tabular-nums">{counts.all}</span></TabsTrigger>
-                <TabsTrigger value="mine">Mine <span className="text-muted-foreground tabular-nums">{counts.mine}</span></TabsTrigger>
-                <TabsTrigger value="unassigned">Unassigned <span className="text-muted-foreground tabular-nums">{counts.unassigned}</span></TabsTrigger>
+                <TabsTrigger value="open">Open <span className="text-muted-foreground tabular-nums">{counts?.open ?? 0}</span></TabsTrigger>
+                <TabsTrigger value="mine">Mine <span className="text-muted-foreground tabular-nums">{counts?.mine ?? 0}</span></TabsTrigger>
+                <TabsTrigger value="unassigned">Unassigned <span className="text-muted-foreground tabular-nums">{counts?.unassigned ?? 0}</span></TabsTrigger>
               </TabsList>
             </Tabs>
             <div className="flex gap-2">
-              <Tabs value={filter === 'bot' || filter === 'closed' ? filter : ''} onValueChange={(v) => setFilter(v as Filter)} className="flex-1">
+              <Tabs value={tab === 'bot' || tab === 'closed' ? tab : ''} onValueChange={(v) => { setTab(v as Tab); setPage(1) }} className="flex-1">
                 <TabsList className="w-full">
-                  <TabsTrigger value="bot">Chatbot <span className="text-muted-foreground tabular-nums">{counts.bot}</span></TabsTrigger>
-                  <TabsTrigger value="closed">Closed <span className="text-muted-foreground tabular-nums">{counts.closed}</span></TabsTrigger>
+                  <TabsTrigger value="bot">Chatbot <span className="text-muted-foreground tabular-nums">{counts?.bot ?? 0}</span></TabsTrigger>
+                  <TabsTrigger value="closed">Closed <span className="text-muted-foreground tabular-nums">{counts?.closed ?? 0}</span></TabsTrigger>
                 </TabsList>
               </Tabs>
-              <SimpleSelect aria-label="Filter by tag" className="w-32" value={tagFilter} onChange={setTagFilter} options={[{ value: 'all', label: 'All tags' }, ...allTags.map((t) => ({ value: t, label: t }))]} />
+            </div>
+            <div className="flex gap-2">
+              <SimpleSelect aria-label="Filter by channel" className="flex-1" value={channel} onChange={(v) => { setChannel(v); setPage(1) }} options={[{ value: 'all', label: 'All channels' }, ...(meta?.channels ?? []).map((c) => ({ value: c.id, label: c.label }))]} />
+              <SimpleSelect aria-label="Filter by tag" className="flex-1" value={tagFilter} onChange={(v) => { setTagFilter(v); setPage(1) }} options={[{ value: 'all', label: 'All tags' }, ...allTags.map((x) => ({ value: x, label: x }))]} />
             </div>
           </div>
           <ScrollArea className="min-h-0 flex-1 border-t">
-            {loading ? (
+            {list.loading && !list.data ? (
               <div className="space-y-3 p-3" aria-busy="true" aria-label="Loading conversations">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-16 w-full" />)}</div>
-            ) : list.length === 0 ? (
-              <EmptyState
-                icon={InboxIcon}
-                className="py-16"
-                title="No conversations match"
-                description="No conversation fits this filter or search."
-                action={<Button variant="outline" onClick={() => { setFilter('all'); setTagFilter('all'); setQuery('') }}>Clear filters</Button>}
-              />
+            ) : list.error ? (
+              <ErrorState title="Could not load conversations" description={list.error} onRetry={() => void list.reload()} />
+            ) : rows.length === 0 ? (
+              <EmptyState icon={InboxIcon} className="py-16" title="No conversations match" description="No conversation fits this filter or search." action={<Button variant="outline" onClick={reset}>Clear filters</Button>} />
             ) : (
               <ul>
-                {list.map((c) => {
-                  const lm = lastMsg(c)
-                  if (!lm) return null
-                  return (
-                    <li key={c.id} className="border-b last:border-b-0">
-                      <button
-                        type="button"
-                        onClick={() => open(c.id)}
-                        aria-current={c.id === selectedId ? 'true' : undefined}
-                        className={cn('flex w-full flex-col gap-1 border-l-2 border-transparent px-3 py-2.5 text-left outline-none transition-colors duration-150 hover:bg-muted focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset', c.id === selectedId && 'border-primary bg-accent hover:bg-accent')}
-                      >
-                        <span className="flex items-center justify-between gap-2">
-                          <span className={cn('truncate text-sm', c.unread ? 'font-semibold' : 'font-medium')}>{c.name}</span>
-                          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{shortTime(lm.at, now)}</span>
-                        </span>
-                        <span className="line-clamp-1 text-xs text-muted-foreground">{lm.from === 'agent' ? 'You: ' : lm.from === 'bot' ? 'Chatbot: ' : ''}<InlineText text={lm.text} /></span>
-                        <span className="flex flex-wrap items-center gap-1">
-                          {c.handler === 'bot' && c.status === 'open' ? <Badge variant="secondary">Chatbot</Badge> : c.assignee ? <Badge variant="outline">{memberName(c.assignee)?.split(' ')[0]}</Badge> : <Badge variant="warning">Unassigned</Badge>}
-                          {c.tags.slice(0, 2).map((t) => <Badge key={t} variant="outline">{t}</Badge>)}
-                          {c.tags.length > 2 && <Badge variant="outline">+{c.tags.length - 2}</Badge>}
-                          {c.unread > 0 && <Badge className="ml-auto tabular-nums"><span className="sr-only">Unread messages: </span>{c.unread}</Badge>}
-                        </span>
-                      </button>
-                    </li>
-                  )
-                })}
+                {rows.map((c) => <Row key={c.key} c={c} now={now} active={c.key === selectedKey} assignee={memberName(c.assignedTo)} onOpen={() => { setSelectedKey(c.key); readMark.current = '' }} />)}
               </ul>
             )}
           </ScrollArea>
+          {(list.data?.total ?? 0) > PAGE_SIZE && (
+            <div className="flex items-center justify-between gap-2 border-t p-2 text-xs text-muted-foreground">
+              <span className="tabular-nums">{from}–{to} of {list.data?.total}</span>
+              <span className="flex gap-1">
+                <Button variant="outline" size="sm" disabled={page === 1} onClick={() => setPage((p) => p - 1)}>Previous</Button>
+                <Button variant="outline" size="sm" disabled={to >= (list.data?.total ?? 0)} onClick={() => setPage((p) => p + 1)}>Next</Button>
+              </span>
+            </div>
+          )}
+          {list.stale && list.data && <p role="status" className="border-t px-3 py-1.5 text-xs text-warning">Could not refresh. Showing the last result.</p>}
         </div>
 
         {/* Thread */}
         <div className="flex min-h-0 min-w-0 flex-col">
-          {loading ? (
+          {!selectedKey ? (
+            <EmptyState
+              icon={MessageSquarePlus}
+              className="flex-1 justify-center"
+              title="Select a customer"
+              description="Their conversations on every channel show up here as one thread."
+              action={rows[0] ? <Button variant="outline" onClick={() => setSelectedKey(rows[0]!.key)}>Open the latest conversation</Button> : undefined}
+            />
+          ) : thread.loading && !t ? (
             <div className="flex-1 space-y-4 p-4" aria-busy="true" aria-label="Loading conversation">
               <Skeleton className="h-9 w-48" />
               <Skeleton className="h-12 w-2/3" />
               <Skeleton className="ml-auto h-12 w-1/2" />
               <Skeleton className="h-12 w-3/5" />
             </div>
-          ) : !selected ? (
-            <EmptyState
-              icon={MessageSquarePlus}
-              className="flex-1 justify-center"
-              title="Select a conversation"
-              description="Replies from customers will show up here."
-              action={list[0] ? <Button variant="outline" onClick={() => open(list[0].id)}>Open the latest conversation</Button> : undefined}
-            />
+          ) : !t ? (
+            <ErrorState className="flex-1 justify-center" title="Could not load this conversation" description={thread.error} onRetry={() => void thread.reload()} />
           ) : (
             <>
               <div className="flex flex-wrap items-center gap-2 border-b p-3">
-                <Avatar className="size-9"><AvatarFallback>{initials(selected.name)}</AvatarFallback></Avatar>
+                <Avatar className="size-9"><AvatarFallback>{initials(name)}</AvatarFallback></Avatar>
                 <div className="mr-auto min-w-0">
-                  <h2 className="truncate text-sm font-medium">{selected.name}</h2>
-                  <p className="text-xs text-muted-foreground tabular-nums">{selected.phone}</p>
+                  <h2 className="truncate text-sm font-medium">{name}</h2>
+                  <p className="truncate text-xs text-muted-foreground tabular-nums">{[t.customer.phone, t.customer.email].filter(Boolean).join(' · ')}</p>
                 </div>
                 <SimpleSelect
                   aria-label="Assigned to"
                   className="w-40"
-                  value={selected.assignee ?? 'none'}
-                  onChange={(v) => assign(selected.id, v)}
-                  options={[{ value: 'none', label: 'Unassigned' }, ...teamMembers.map((m) => ({ value: m.id, label: m.name }))]}
+                  value={t.assignedTo ?? 'none'}
+                  onChange={(v) => void patch({ assignedTo: v === 'none' ? null : v }, v === 'none' ? 'Conversation unassigned' : `Assigned to ${memberName(v) ?? 'agent'}`)}
+                  options={[{ value: 'none', label: 'Unassigned' }, ...(t.assignedTo && !team.some((m) => m.id === t.assignedTo) ? [{ value: t.assignedTo, label: 'Someone else' }] : []), ...team.map((m) => ({ value: m.id, label: m.name }))]}
                 />
                 <Popover>
-                  <PopoverTrigger render={<Button variant="outline" />}><Tag /> Tags {selected.tags.length > 0 && <Badge variant="secondary" className="tabular-nums">{selected.tags.length}</Badge>}</PopoverTrigger>
+                  <PopoverTrigger render={<Button variant="outline" />}><Tag /> Tags {t.tags.length > 0 && <Badge variant="secondary" className="tabular-nums">{t.tags.length}</Badge>}</PopoverTrigger>
                   <PopoverContent align="end" className="w-64">
-                    <p className="text-sm font-medium">Tag this conversation</p>
+                    <p className="text-sm font-medium">Tag this customer</p>
                     <div className="space-y-2">
-                      {allTags.map((t) => (
-                        <div key={t} className="flex items-center gap-2">
-                          <Checkbox id={`tag-${t}`} checked={selected.tags.includes(t)} onCheckedChange={() => toggleTag(selected.id, t)} />
-                          <Label htmlFor={`tag-${t}`}>{t}</Label>
+                      {[...new Set([...allTags, ...t.tags])].map((x) => (
+                        <div key={x} className="flex items-center gap-2">
+                          <Checkbox id={`tag-${x}`} checked={t.tags.includes(x)} onCheckedChange={() => toggleTag(x)} />
+                          <Label htmlFor={`tag-${x}`}>{x}</Label>
                         </div>
                       ))}
                     </div>
                     <div className="flex gap-2">
-                      <Input aria-label="New tag" placeholder="New tag" value={newTag} onChange={(e) => setNewTag(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addTag(selected.id)} />
-                      <Button variant="outline" onClick={() => addTag(selected.id)}>Add tag</Button>
+                      <Input aria-label="New tag" placeholder="New tag" maxLength={40} value={newTag} onChange={(e) => setNewTag(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addTag()} />
+                      <Button variant="outline" onClick={addTag}>Add tag</Button>
                     </div>
                   </PopoverContent>
                 </Popover>
-                <Button variant="outline" onClick={() => toggleClosed(selected)}>
-                  {selected.status === 'open' ? <><CheckCircle2 /> Close</> : <><RotateCcw /> Re-open</>}
+                {canLink && <Button variant="outline" onClick={() => setLinkOpen(true)}><Link2 /> Link to customer</Button>}
+                <Button variant="outline" onClick={toggleClosed}>
+                  {t.status !== 'closed' ? <><CheckCircle2 /> Close</> : <><RotateCcw /> Re-open</>}
                 </Button>
                 <Button variant="outline" size="icon" className="xl:hidden" aria-label="Show customer profile" onClick={() => setProfileOpen(true)}><PanelRight /></Button>
               </div>
 
-              {selected.tags.length > 0 && (
+              {t.tags.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5 border-b px-3 py-2">
-                  {selected.tags.map((t) => (
-                    <Badge key={t} variant="secondary" className="gap-1 pr-0.5">{t}<Button type="button" variant="ghost" size="icon-xs" className="size-5" aria-label={`Remove tag ${t}`} onClick={() => toggleTag(selected.id, t)}><X className="size-3" /></Button></Badge>
+                  {t.tags.map((x) => (
+                    <Badge key={x} variant="secondary" className="gap-1 pr-0.5">{x}<Button type="button" variant="ghost" size="icon-xs" className="size-5" aria-label={`Remove tag ${x}`} onClick={() => toggleTag(x)}><X className="size-3" /></Button></Badge>
                   ))}
                 </div>
               )}
 
-              {/* 24-hour window + handler indicators */}
+              {/* handler + per-channel indicators; the 24-hour window shows only for channels that have one (WhatsApp) */}
               <div className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-3 py-2 text-xs">
-                {selected.handler === 'bot' ? <Badge variant="secondary">Chatbot is answering</Badge> : <Badge variant="outline">Handled by {memberName(selected.assignee) ?? 'a person'}</Badge>}
-                <Badge variant={windowOpen ? (left < 3 ? 'warning' : 'success') : 'destructive'} className="tabular-nums">
-                  {windowOpen ? `24-hour window open, ${fmtLeft(left)} left` : '24-hour window closed, templates only'}
-                </Badge>
-                {selected.campaign && <Badge variant="outline">From campaign: {selected.campaign.name}</Badge>}
+                {t.status === 'bot' ? <Badge variant="secondary">Chatbot is answering</Badge> : <Badge variant="outline">Handled by {memberName(t.assignedTo) ?? 'a person'}</Badge>}
+                {t.conversations.map((c) => <ChannelTag key={c.id} channel={c.channel} />)}
+                {windows.map((w) => {
+                  const left = w.windowOpen && w.windowClosesAt ? fmtLeft(w.windowClosesAt, now) : null
+                  return (
+                    <Badge key={w.channel} variant={left ? (left.soon ? 'warning' : 'success') : 'destructive'} className="tabular-nums">
+                      {left ? `${w.label} 24-hour window open, ${left.text} left` : w.composer.templates ? `${w.label} 24-hour window closed, templates only` : `${w.label} 24-hour window closed, reply blocked`}
+                    </Badge>
+                  )
+                })}
+                {t.customer.unlinked && <Badge variant="warning">Unlinked</Badge>}
+                {t.campaign && <Badge variant="outline">From campaign: {t.campaign.name}</Badge>}
+                {thread.stale && <Badge variant="warning">Could not refresh</Badge>}
               </div>
 
               <ScrollArea className="min-h-0 flex-1">
-                <div role="log" aria-label={`Conversation with ${selected.name}`} className="space-y-3 p-4">
-                  {selected.messages.map((m) => <Bubble key={m.id} m={m} customer={selected.name} />)}
-                  <div ref={bottom} />
-                </div>
+                <ThreadView items={t.timeline} customer={name} now={now} truncated={t.truncated} />
               </ScrollArea>
 
-              {/* Composer */}
               <div className="space-y-2 border-t p-3">
-                {readOnly ? (
-                  <div className="flex items-center justify-between gap-2 text-sm">
-                    <span className="text-muted-foreground">This conversation is closed. Re-open it to reply.</span>
-                    <Button variant="outline" onClick={() => toggleClosed(selected)}><RotateCcw /> Re-open</Button>
-                  </div>
-                ) : botActive ? (
-                  <Alert>
-                    <AlertTitle>The chatbot is handling this conversation</AlertTitle>
-                    <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-                      <span>It hands over to a person when it cannot help. You can take over at any time.</span>
-                      <Button onClick={() => takeOver(selected)}><UserCheck /> Take over</Button>
-                    </AlertDescription>
-                  </Alert>
-                ) : windowOpen ? (
-                  <>
-                    <div className="flex flex-wrap gap-1.5">
-                      {quickReplies.map((q) => <Button key={q.label} variant="outline" size="sm" onClick={() => setReply(q.text)}>{q.label}</Button>)}
-                    </div>
-                    <div className="flex items-end gap-2">
-                      <Textarea aria-label="Reply message" rows={2} className="min-h-16" placeholder="Type a reply. Enter sends, Shift+Enter adds a new line." value={reply} onChange={(e) => setReply(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendReply() } }} />
-                      <Button onClick={sendReply}><Send /> Send reply</Button>
-                    </div>
-                  </>
-                ) : (
-                  <div className="space-y-2">
-                    <Alert variant="destructive">
-                      <AlertTitle>Free-form replies are blocked</AlertTitle>
-                      <AlertDescription>The customer last wrote more than 24 hours ago. Meta only allows an approved template now. Once they reply, the window re-opens.</AlertDescription>
-                    </Alert>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <SimpleSelect
-                        aria-label="Template to send"
-                        className="min-w-64 flex-1"
-                        value={tpl?.id ?? ''}
-                        onChange={setTemplateId}
-                        options={waTemplates.map((t) => ({ value: t.id, label: `${t.name} (${t.status})` }))}
-                      />
-                      <Button disabled={!tpl || tpl.status !== 'approved'} onClick={sendTemplate}>Send template</Button>
-                    </div>
-                    {!tpl ? <p className="text-xs text-muted-foreground">No WhatsApp templates yet. Create and submit one under Templates.</p> : tpl.status !== 'approved' && <p role="alert" className="text-xs text-destructive">Only approved templates can be sent.</p>}
-                    {tpl && <MessageText text={tpl.preview} className="rounded-md bg-muted p-2.5 text-xs text-muted-foreground" />}
-                  </div>
-                )}
+                <Composer thread={t} meta={meta} now={now} onChanged={changed} />
               </div>
             </>
           )}
@@ -404,41 +292,50 @@ export default function InboxPage() {
 
         {/* Profile side panel (xl+) */}
         <div className="hidden min-h-0 border-l xl:block">
-          {selected ? <ScrollArea className="h-full"><ProfilePanel conv={selected} /></ScrollArea> : null}
+          {t ? <ScrollArea className="h-full"><ProfilePanel thread={t} onLink={canLink ? () => setLinkOpen(true) : undefined} /></ScrollArea> : null}
         </div>
       </Card>
       )}
 
+      {t && <LinkCustomerDialog open={linkOpen} onOpenChange={setLinkOpen} threadKey={t.key} who={name} onLinked={(id) => { setSelectedKey(id); readMark.current = ''; changed() }} />}
+
       <Sheet open={profileOpen} onOpenChange={setProfileOpen}>
         <SheetContent>
           <SheetHeader><SheetTitle>Customer</SheetTitle></SheetHeader>
-          <ScrollArea className="min-h-0 flex-1">{selected && <ProfilePanel conv={selected} />}</ScrollArea>
+          <ScrollArea className="min-h-0 flex-1">{t && <ProfilePanel thread={t} onLink={canLink ? () => { setProfileOpen(false); setLinkOpen(true) } : undefined} />}</ScrollArea>
         </SheetContent>
       </Sheet>
     </div>
   )
 }
 
-const statusLabel = { sent: 'Sent', delivered: 'Delivered', read: 'Read', failed: 'Failed' } as const
-
-function Bubble({ m, customer }: { m: Msg; customer: string }) {
-  if (m.from === 'system') {
-    return <p className="text-center text-xs text-muted-foreground">{m.text}</p>
-  }
-  const mine = m.from !== 'customer'
-  const sender = m.from === 'bot' ? 'Chatbot' : m.from === 'agent' ? m.author : undefined
-  const kind = m.kind === 'button' ? 'Button tap' : m.kind === 'template' ? 'Template' : undefined
-  const label = [sender, kind].filter(Boolean).join(' · ')
+function Row({ c, now, active, assignee, onOpen }: { c: ListRow; now: Date; active: boolean; assignee: string | undefined; onOpen: () => void }) {
+  const LastIcon = channelIcon(c.lastChannel)
   return (
-    <div className={cn('flex', mine ? 'justify-end' : 'justify-start')}>
-      <div className={cn('max-w-[75%] space-y-1 rounded-lg px-3 py-2 text-sm', mine ? (m.from === 'bot' ? 'bg-secondary text-secondary-foreground' : 'bg-primary text-primary-foreground') : 'bg-muted text-foreground')}>
-        {label ? <p className="text-xs font-medium">{label}</p> : !mine && <p className="sr-only">{customer} wrote:</p>}
-        <MessageText text={m.text} />
-        <p className="flex justify-end gap-1 text-xs tabular-nums">
-          <span>{m.at.slice(11, 16)}</span>
-          {m.from === 'agent' && m.status && <span>· {statusLabel[m.status]}</span>}
-        </p>
-      </div>
-    </div>
+    <li className="border-b last:border-b-0">
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-current={active ? 'true' : undefined}
+        className={cn('flex w-full flex-col gap-1 border-l-2 border-transparent px-3 py-2.5 text-left outline-none transition-colors duration-150 hover:bg-muted focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset', active && 'border-primary bg-accent hover:bg-accent')}
+      >
+        <span className="flex items-center justify-between gap-2">
+          <span className={cn('truncate text-sm', c.unread ? 'font-semibold' : 'font-medium')}>{c.name}</span>
+          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{shortTime(c.lastMessageAt, now)}</span>
+        </span>
+        <span className="flex items-center gap-1 text-xs text-muted-foreground">
+          <LastIcon className="size-3.5 shrink-0" aria-label={`Last message on ${channelLabel(c.lastChannel)}`} />
+          <span className="line-clamp-1">{c.preview.direction === 'out' ? 'You: ' : ''}<InlineText text={c.preview.text} /></span>
+        </span>
+        <span className="flex flex-wrap items-center gap-1">
+          {c.channels.map((ch) => <ChannelTag key={ch.conversationId} channel={ch.channel} iconOnly />)}
+          {c.unlinked && <Badge variant="warning">Unlinked</Badge>}
+          {c.status === 'bot' ? <Badge variant="secondary">Chatbot</Badge> : c.status === 'closed' ? <Badge variant="outline">Closed</Badge> : c.assignedTo ? <Badge variant="outline">{assignee?.split(' ')[0]}</Badge> : <Badge variant="warning">Unassigned</Badge>}
+          {c.tags.slice(0, 1).map((x) => <Badge key={x} variant="outline">{x}</Badge>)}
+          {c.tags.length > 1 && <Badge variant="outline">+{c.tags.length - 1}</Badge>}
+          {c.unread > 0 && <Badge className="ml-auto tabular-nums"><span className="sr-only">Unread messages: </span>{c.unread}</Badge>}
+        </span>
+      </button>
+    </li>
   )
 }

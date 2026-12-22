@@ -1,11 +1,12 @@
 "use client"
 
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Download, MoreHorizontal, Pencil, Search, Send, Trash2, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { EmptyState } from '@/components/app/empty-state'
+import { ErrorState } from '@/components/app/error-state'
 import { FilterBar } from '@/components/app/filter-bar'
 import { PageHeader } from '@/components/app/page-header'
 import { SectionCard } from '@/components/app/section-card'
@@ -18,11 +19,14 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { TableSkeleton } from '@/components/app/table-skeleton'
+import { useApiQuery } from '@/lib/api-client'
 import { fmtNum } from '@/lib/format'
 import type { Channel } from '@/data/types'
-import { fmtDate, POOL_SIZE } from './pool'
+import type { ProfileStats } from '@/server/admin/audience-types'
+import { fmtDate } from './lib'
 import { ruleText } from './rules'
-import { deleteSegment, segmentStats, useSegmentDefs, useMerges } from './store'
+import { deleteSegment, segmentStats, useSegments } from './store'
 import type { SegmentDef } from './store'
 import { exportSegmentCsv, Sparkline } from './parts'
 
@@ -30,13 +34,16 @@ const nameOf = (defs: SegmentDef[]) => (id: string) => defs.find((d) => d.id ===
 
 export default function SegmentsPage() {
   const router = useRouter()
-  const defs = useSegmentDefs()
-  useMerges()
+  const segs = useSegments()
+  const profiles = useApiQuery<ProfileStats>('/api/admin/profiles/stats')
+  const defs = segs.data ?? []
+  const poolSize = profiles.data?.total
   const [q, setQ] = useState('')
   const [tab, setTab] = useState('all')
   const [toDelete, setToDelete] = useState<SegmentDef | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
-  const rows = useMemo(() => defs.map((d) => ({ def: d, stats: segmentStats(d) })), [defs])
+  const rows = defs.map((d) => ({ def: d, stats: segmentStats(d) }))
   const filtered = rows.filter(({ def }) => {
     if (tab === 'prebuilt' && !def.prebuilt) return false
     if (tab === 'custom' && def.prebuilt) return false
@@ -45,7 +52,18 @@ export default function SegmentsPage() {
   const biggest = rows.length ? rows.reduce((m, r) => (r.stats.total > m.stats.total ? r : m), rows[0]) : null
   const custom = defs.filter((d) => !d.prebuilt).length
   const resolve = nameOf(defs)
-  const usedBy = toDelete ? defs.filter((d) => d.id !== toDelete.id && d.rules.some((r) => r.type === 'segment' && r.segmentId === toDelete.id)) : []
+  const usedBy = toDelete ? defs.filter((d) => d.id !== toDelete.id && d.rules?.some((r) => r.type === 'segment' && r.segmentId === toDelete.id)) : []
+
+  const confirmDelete = async () => {
+    if (!toDelete) return
+    setDeleting(true)
+    const r = await deleteSegment(toDelete.id)
+    setDeleting(false)
+    if (!r.ok) { toast.error(r.error); return }
+    toast.success(`Deleted “${toDelete.name}”`)
+    setToDelete(null)
+    segs.reload()
+  }
 
   return (
     <div>
@@ -56,13 +74,13 @@ export default function SegmentsPage() {
       />
 
       <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="Segments" value={defs.length} hint={`${defs.length - custom} ready-made, ${custom} custom`} />
-        <StatCard label="Customer profiles" value={fmtNum(POOL_SIZE)} hint="One profile per customer" />
-        <StatCard label="Largest segment" value={biggest && biggest.stats.total > 0 ? fmtNum(biggest.stats.total) : '–'} hint={biggest && biggest.stats.total > 0 ? biggest.def.name : 'No customers match yet'} />
-        <StatCard label="Reachable on WhatsApp (largest)" value={biggest && biggest.stats.total > 0 ? fmtNum(biggest.stats.reach.whatsapp) : '–'} hint="Opted-in customers only" />
+        <StatCard label="Segments" value={segs.data ? defs.length : '–'} loading={segs.loading && !segs.data} hint={segs.data ? `${defs.length - custom} ready-made, ${custom} custom` : undefined} />
+        <StatCard label="Customer profiles" value={poolSize !== undefined ? fmtNum(poolSize) : '–'} loading={profiles.loading && poolSize === undefined} hint="One profile per customer" />
+        <StatCard label="Largest segment" value={biggest && biggest.stats.total > 0 ? fmtNum(biggest.stats.total) : '–'} loading={segs.loading && !segs.data} hint={biggest && biggest.stats.total > 0 ? biggest.def.name : 'No customers match yet'} />
+        <StatCard label="Reachable on WhatsApp (largest)" value={biggest && biggest.stats.total > 0 ? fmtNum(biggest.stats.reach.whatsapp) : '–'} loading={segs.loading && !segs.data} hint="Opted-in customers only" />
       </div>
 
-      {POOL_SIZE === 0 && (
+      {poolSize === 0 && (
         <p className="mb-4 text-sm text-muted-foreground">No customers yet, so every segment is empty. <Link className="underline" href="/audience/upload">Import a CSV</Link> or <Link className="underline" href="/settings/store">connect Shopify</Link>.</p>
       )}
 
@@ -82,6 +100,11 @@ export default function SegmentsPage() {
             </InputGroup>
           </FilterBar>
         </div>
+        {segs.error && !segs.data ? (
+          <ErrorState title="Could not load segments" description={segs.error} onRetry={segs.reload} />
+        ) : segs.loading && !segs.data ? (
+          <TableSkeleton rows={6} columns={6} />
+        ) : (
           <Table stickyHeader maxHeightClassName="max-h-[calc(100vh-22rem)]">
             <TableHeader>
               <TableRow>
@@ -109,7 +132,7 @@ export default function SegmentsPage() {
                         <Link href={`/audience/segments/${def.id}`} className="font-medium hover:underline">{def.name}</Link>
                         {def.prebuilt && <Badge variant="secondary">Ready-made</Badge>}
                       </div>
-                      <p className="mt-0.5 text-xs text-muted-foreground">{def.description || def.rules.slice(0, 2).map((r) => ruleText(r, resolve)).join(' · ')}</p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">{def.description || (def.rules ? def.rules.slice(0, 2).map((r) => ruleText(r, resolve)).join(' · ') : 'Ready-made rules')}</p>
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="font-medium tabular-nums">{fmtNum(stats.total)}</div>
@@ -133,7 +156,7 @@ export default function SegmentsPage() {
                         <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label={`Actions for ${def.name}`} />}><MoreHorizontal /></DropdownMenuTrigger>
                         <DropdownMenuContent align="end" className="w-52">
                           <DropdownMenuItem onClick={() => router.push(`/audience/segments/${def.id}`)}><Pencil />{def.prebuilt ? 'View rules' : 'Edit rules'}</DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => exportSegmentCsv(def.name, def.rules)}><Download />Export CSV</DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => void exportSegmentCsv(def.id, def.name)}><Download />Export CSV</DropdownMenuItem>
                           <DropdownMenuSub>
                             <DropdownMenuSubTrigger><Send />Use in campaign</DropdownMenuSubTrigger>
                             <DropdownMenuSubContent>
@@ -157,6 +180,7 @@ export default function SegmentsPage() {
               })}
             </TableBody>
           </Table>
+        )}
       </SectionCard>
 
       <Dialog open={!!toDelete} onOpenChange={(o) => { if (!o) setToDelete(null) }}>
@@ -171,7 +195,7 @@ export default function SegmentsPage() {
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setToDelete(null)}>Cancel</Button>
-            <Button variant="destructive" disabled={usedBy.length > 0} onClick={() => { if (toDelete) { deleteSegment(toDelete.id); toast.success(`Deleted “${toDelete.name}”`) } setToDelete(null) }}>Delete</Button>
+            <Button variant="destructive" disabled={usedBy.length > 0 || deleting} onClick={() => void confirmDelete()}>{deleting ? 'Deleting…' : 'Delete'}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

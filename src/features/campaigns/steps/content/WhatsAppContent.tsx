@@ -1,25 +1,25 @@
 "use client"
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { fmtNum, fmtRs } from '@/lib/format'
-import { MESSAGE_COST, VARIABLE_FIELDS, VARIABLE_FIELD_BY_TAG, costEstimate, getTemplate, templateVars } from '../../data'
-import { Field, Panel, Setting } from '../../kit'
+import { useCampaignOptions } from '../../api'
+import { MESSAGE_COST, costEstimate, templateVars, waVarsFromTemplate } from '../../data'
+import { Panel, Setting } from '../../kit'
 import { WhatsAppPreview } from '../../previews'
 import { TestSend } from '../PreviewTest'
 import TemplatePicker from '../TemplatePicker'
 import type { StepProps } from '../types'
-import { SimpleSelect } from '@/components/app/simple-select'
 
 export default function WhatsAppContent({ draft, errors, patch, audience }: StepProps) {
   const wa = draft.content.whatsapp
   const set = (p: Partial<typeof wa>) => patch('content', { whatsapp: { ...wa, ...p } })
-  const template = getTemplate(wa.templateId)
+  const template = useCampaignOptions().getTemplate(wa.templateId)
   const vars = templateVars(template?.preview ?? '')
+  const mapping = waVarsFromTemplate(template)
   const utility = template?.folder === 'Orders'
-  const cost = costEstimate(draft, audience)
+  const cost = costEstimate(draft, audience, utility)
 
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
@@ -34,16 +34,12 @@ export default function WhatsAppContent({ draft, errors, patch, audience }: Step
             selectedId={wa.templateId}
             error={errors.template}
             createHref="/templates/whatsapp/new"
-            onSelect={(t) => {
-              const initial: Record<string, { field: string; fallback: string }> = {}
-              for (const v of templateVars(t.preview)) initial[v] = { field: VARIABLE_FIELD_BY_TAG[v] ?? '', fallback: v === '{{name}}' ? 'there' : '' }
-              patch('content', { templateId: t.id, whatsapp: { ...wa, templateId: t.id, vars: initial } })
-            }}
+            onSelect={(t) => patch('content', { templateId: t.id, whatsapp: { ...wa, templateId: t.id } })}
           />
         </Panel>
 
         {template && (
-          <Panel title="Variable mapping" description="Map each template variable to a profile or order field, with a fallback used when the field is empty.">
+          <Panel title="Variables" description="Each variable is filled from the customer's profile when the message is sent. The mapping and fallback belong to the template and are edited in Templates.">
             {vars.length === 0 ? (
               <p className="text-sm text-muted-foreground">This template has no variables.</p>
             ) : (
@@ -51,33 +47,16 @@ export default function WhatsAppContent({ draft, errors, patch, audience }: Step
                 <TableHeader>
                   <TableRow>
                     <TableHead>Variable</TableHead>
-                    <TableHead>Maps to</TableHead>
+                    <TableHead>Filled from</TableHead>
                     <TableHead>Fallback value</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {vars.map((v) => (
                     <TableRow key={v}>
-                      <TableCell className="align-top font-mono text-xs">{v}</TableCell>
-                      <TableCell className="align-top">
-                        <Field error={errors[`var-${v}`]}>
-                          <SimpleSelect
-                            value={wa.vars[v]?.field ?? ''}
-                            onChange={(f) => set({ vars: { ...wa.vars, [v]: { field: f, fallback: wa.vars[v]?.fallback ?? '' } } })}
-                            options={VARIABLE_FIELDS}
-                            placeholder="Choose field"
-                            invalid={!!errors[`var-${v}`]}
-                          />
-                        </Field>
-                      </TableCell>
-                      <TableCell className="align-top">
-                        <Input
-                          value={wa.vars[v]?.fallback ?? ''}
-                          placeholder="e.g. there"
-                          aria-label={`Fallback for ${v}`}
-                          onChange={(e) => set({ vars: { ...wa.vars, [v]: { field: wa.vars[v]?.field ?? '', fallback: e.target.value } } })}
-                        />
-                      </TableCell>
+                      <TableCell className="font-mono text-xs">{v}</TableCell>
+                      <TableCell>{mapping[v]?.field ? mapping[v].field : <span className="text-muted-foreground">Not mapped</span>}</TableCell>
+                      <TableCell>{mapping[v]?.fallback || <span className="text-muted-foreground">None</span>}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -98,7 +77,7 @@ export default function WhatsAppContent({ draft, errors, patch, audience }: Step
       </div>
 
       <div className="space-y-6">
-        <WhatsAppPreview template={template} vars={wa.vars} />
+        <WhatsAppPreview template={template} vars={mapping} />
         <Panel title="Estimated cost">
           <p className="text-2xl font-semibold tabular-nums">{fmtRs(cost)}</p>
           <p className="text-xs text-muted-foreground">

@@ -2,28 +2,28 @@
 
 import { useState, type ReactElement } from 'react'
 import { Eye, Send, TriangleAlert } from 'lucide-react'
-import { toast } from 'sonner'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { channelMeta } from '@/components/app/channel'
-import { EMAIL_DOMAIN, getTemplate, validateContent, type CampaignDraft } from '../data'
+import { useCampaignOptions } from '../api'
+import { EMAIL_DOMAIN, validateContent, waVarsFromTemplate, type CampaignDraft } from '../data'
 import { Field } from '../kit'
 import { EmailPreview, PopupPreview, PushPreview, SmsPreview, WhatsAppPreview } from '../previews'
 
-const SAVED_TEST_EMAILS = ['sameer', 'hira', 'qa-inbox'].map((n) => n + EMAIL_DOMAIN)
-
 export function DraftPreview({ draft }: { draft: CampaignDraft }) {
+  const { getTemplate } = useCampaignOptions()
   const c = draft.content
   switch (draft.channel) {
     case 'email':
       return <EmailPreview fromName={c.email.fromName} fromLocal={c.email.fromLocal} subject={c.email.subject} preheader={c.email.preheader} template={getTemplate(c.templateId)} test />
     case 'sms':
       return <SmsPreview text={c.sms.text} optOut={c.sms.optOut} />
-    case 'whatsapp':
-      return <WhatsAppPreview template={getTemplate(c.whatsapp.templateId)} vars={c.whatsapp.vars} />
+    case 'whatsapp': {
+      const t = getTemplate(c.whatsapp.templateId)
+      return <WhatsAppPreview template={t} vars={waVarsFromTemplate(t)} />
+    }
     case 'push':
       return <PushPreview title={c.push.title} message={c.push.message} image={c.push.image} actions={c.push.actions} browser={c.push.browser} />
     case 'popup':
@@ -31,51 +31,31 @@ export function DraftPreview({ draft }: { draft: CampaignDraft }) {
   }
 }
 
-/** Test-send control: validates recipients per channel and confirms with a toast. */
-export function TestSend({ channel, initial = '' , onChange }: { channel: CampaignDraft['channel']; initial?: string; onChange?: (v: string) => void }) {
+/**
+ * Test-send control. Test sending is not connected to a provider yet, so this says so instead of pretending to send:
+ * nothing leaves the app from the wizard (real sends only happen from a published campaign, through the scheduler).
+ */
+export function TestSend({ channel, initial = '', onChange }: { channel: CampaignDraft['channel']; initial?: string; onChange?: (v: string) => void }) {
   const [value, setValue] = useState(initial)
-  const [error, setError] = useState('')
-  const [picked, setPicked] = useState<string[]>([SAVED_TEST_EMAILS[0]])
   const isEmail = channel === 'email'
   const isBrowser = channel === 'push' || channel === 'popup'
-
-  function send() {
-    if (isBrowser) { toast.success(channel === 'push' ? 'Test notification sent to this browser' : 'Test pop-up opened for your browser session'); return }
-    const manual = value.split(/[,\n;]/).map((s) => s.trim()).filter(Boolean)
-    const list = isEmail ? [...picked, ...manual] : manual
-    if (list.length === 0) { setError(isEmail ? 'Add at least one email address.' : 'Add at least one phone number.'); return }
-    const bad = list.find((x) => (isEmail ? !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x) : !/^(\+92[\s-]?|0)?3\d{2}[\s-]?\d{7}$/.test(x.replace(/\s+/g, ' ').trim())))
-    if (bad) { setError(isEmail ? `"${bad}" is not a valid email address.` : `"${bad}" is not a valid Pakistani mobile number (+92 3xx xxxxxxx).`); return }
-    setError('')
-    toast.success(`Test sent to ${list.length} ${isEmail ? 'address' : 'number'}${list.length === 1 ? '' : 'es'}${isEmail ? '. Marked [TEST] and not counted in reports.' : '.'}`)
-  }
-
-  if (isBrowser) {
-    return <Button variant="outline" onClick={send}><Send /> {channel === 'push' ? 'Send test to my browser' : 'Show on my site'}</Button>
-  }
+  const label = channel === 'push' ? 'Send test to my browser' : channel === 'popup' ? 'Show on my site' : `Send test ${channel === 'whatsapp' ? 'WhatsApp message' : channel === 'sms' ? 'SMS' : 'email'}`
   return (
     <div className="space-y-3">
-      {isEmail && (
-        <fieldset className="space-y-1">
-          <legend className="mb-1 text-sm font-medium">Saved test addresses</legend>
-          {SAVED_TEST_EMAILS.map((a) => (
-            <label key={a} className="flex min-h-9 items-center gap-2 text-sm">
-              <Checkbox checked={picked.includes(a)} onCheckedChange={(v) => setPicked((p) => (v ? [...p, a] : p.filter((x) => x !== a)))} />
-              {a}
-            </label>
-          ))}
-        </fieldset>
+      {!isBrowser && (
+        <Field label={isEmail ? 'Test addresses' : 'Test phone numbers'} hint="Separate several with commas.">
+          <Input value={value} placeholder={isEmail ? `ayesha${EMAIL_DOMAIN}` : '+92 300 1234567'} onChange={(e) => { setValue(e.target.value); onChange?.(e.target.value) }} />
+        </Field>
       )}
-      <Field label={isEmail ? 'Other addresses' : 'Test phone numbers'} error={error} hint="Separate several with commas.">
-        <Input value={value} placeholder={isEmail ? `ayesha${EMAIL_DOMAIN}` : '+92 300 1234567'} onChange={(e) => { setValue(e.target.value); onChange?.(e.target.value); setError('') }} aria-invalid={!!error || undefined} />
-      </Field>
-      <Button variant="outline" onClick={send}><Send /> Send test {channel === 'whatsapp' ? 'WhatsApp message' : channel === 'sms' ? 'SMS' : 'email'}</Button>
+      <Button variant="outline" disabled><Send /> {label}</Button>
+      <p className="text-xs text-muted-foreground">Test sending is not connected yet, so nothing is sent from here. Use Preview to check the message.</p>
     </div>
   )
 }
 
 export default function PreviewTestDialog({ draft, trigger }: { draft: CampaignDraft; trigger: ReactElement }) {
-  const issues = Object.values(validateContent(draft))
+  const { templates } = useCampaignOptions()
+  const issues = Object.values(validateContent(draft, templates))
   const Icon = channelMeta[draft.channel].icon
   return (
     <Dialog>

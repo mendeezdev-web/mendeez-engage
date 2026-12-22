@@ -22,9 +22,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { fmtNum } from '@/lib/format'
 import type { Channel } from '@/data/types'
 import { downloadCsv } from '@/lib/csv'
-import { isEmail, normalizePhone, readTable } from './lib'
-import { getPool, phoneDigits } from './pool'
-import { useUploads } from './store'
+import { api, useApiQuery } from '@/lib/api-client'
+import type { ImportSummary, UploadPreview, UploadRecord } from '@/server/admin/audience-types'
+import { fmtDateTime, readTable } from './lib'
 import { SimpleSelect } from '@/components/app/simple-select'
 
 const TARGETS = [
@@ -50,10 +50,22 @@ const CHANNELS: Channel[] = ['whatsapp', 'sms', 'email', 'push']
 // Header-only template: shows the column names the importer recognises. Contains no customer rows.
 const TEMPLATE = [['Full Name', 'Mobile', 'Email Address', 'City', 'Preferred Size', 'Birthday']]
 
-interface RowResult { row: string[]; line: number; status: 'new' | 'updated' | 'skipped' | 'duplicate' | 'error'; error?: string }
+const CHUNK = 25
+const MAX_ROWS = 20_000
+
+/** The browser's column choice -> the server's profile field name. */
+function targetOf(value: string, newName: string): string {
+  if (value === 'skip') return 'ignore'
+  if (value === 'signupDate') return 'signup_at'
+  if (value === 'new') return `custom.${newName.trim().replace(/\./g, ' ')}`
+  if (value.startsWith('custom:')) return `custom.${value.slice(7)}`
+  return value
+}
+
+interface ProblemRow { row: string[]; line: number; status: 'duplicate' | 'error'; error?: string }
 
 export default function UploadPage() {
-  const history = useUploads()
+  const history = useApiQuery<{ uploads: UploadRecord[] }>('/api/admin/profiles/uploads')
   const inputRef = useRef<HTMLInputElement>(null)
   const [file, setFile] = useState<{ name: string; rows: string[][] } | null>(null)
   const [loading, setLoading] = useState(false)
@@ -65,6 +77,9 @@ export default function UploadPage() {
   const [source, setSource] = useState('')
   const [importing, setImporting] = useState<number | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [prev, setPrev] = useState<{ state: 'idle' | 'loading' | 'ok' | 'error'; data?: UploadPreview; error?: string }>({ state: 'idle' })
+  const [prevTick, setPrevTick] = useState(0)
+  const [importIssues, setImportIssues] = useState<Array<{ line: number; error: string }>>([])
 
   const headers = file?.rows[0] ?? []
   const data = useMemo(() => file?.rows.slice(1) ?? [], [file])
@@ -98,9 +113,7 @@ export default function UploadPage() {
   const reset = () => { setFile(null); setMapping({}); setNewNames({}); if (inputRef.current) inputRef.current.value = '' }
 
   const phoneCol = Object.entries(mapping).find(([, v]) => v === 'phone')?.[0]
-  const emailCol = Object.entries(mapping).find(([, v]) => v === 'email')?.[0]
-  const birthdayCol = Object.entries(mapping).find(([, v]) => v === 'birthday')?.[0]
-
+  
   const mappingIssues = useMemo(() => {
     const issues: string[] = []
     if (!file) return issues
@@ -114,38 +127,38 @@ export default function UploadPage() {
     return issues
   }, [file, mapping, newNames, phoneCol])
 
-  const existing = useMemo(() => {
-    const phones = new Set<string>(), emails = new Set<string>()
-    for (const c of getPool()) { phones.add(phoneDigits(c.phone)); if (c.email) emails.add(c.email.toLowerCase()) }
-    return { phones, emails }
-  }, [])
-
-  const results: RowResult[] = useMemo(() => {
-    if (!file || phoneCol === undefined) return []
-    const seen = new Set<string>()
-    return data.map((row, i) => {
-      const line = i + 2
-      const raw = (row[Number(phoneCol)] ?? '').trim()
-      const phone = normalizePhone(raw)
-      const email = emailCol !== undefined ? (row[Number(emailCol)] ?? '').trim() : ''
-      if (!raw) return { row, line, status: 'error', error: 'Phone number is missing' }
-      if (!phone) return { row, line, status: 'error', error: `Invalid phone number “${raw}” (expected +92 3xx xxxxxxx)` }
-      if (email && !isEmail(email)) return { row, line, status: 'error', error: `Invalid email “${email}”` }
-      if (birthdayCol !== undefined) {
-        const b = (row[Number(birthdayCol)] ?? '').trim()
-        if (b && Number.isNaN(Date.parse(b))) return { row, line, status: 'error', error: `Invalid birthday “${b}”` }
-      }
-      const key = phoneDigits(phone)
-      if (seen.has(key)) return { row, line, status: 'duplicate', error: 'Same phone number appears earlier in this file' }
-      seen.add(key)
-      const exists = existing.phones.has(key) || (email !== '' && existing.emails.has(email.toLowerCase()))
-      return { row, line, status: exists ? (existingMode === 'update' ? 'updated' : 'skipped') : 'new' }
+  // rows as objects keyed by (unique) column heading, and the mapping in the server's terms
+  const payload = useMemo(() => {
+    if (!file || mappingIssues.length > 0 || phoneCol === undefined) return null
+    const seen = new Map<string, number>()
+    const keys = headers.map((h, i) => {
+      const base = (h || `Column ${i + 1}`).slice(0, 190)
+      const n = (seen.get(base) ?? 0) + 1
+      seen.set(base, n)
+      return n === 1 ? base : `${base} (${n})`
     })
-  }, [file, data, phoneCol, emailCol, birthdayCol, existing, existingMode])
+    const rows = data.map((r) => Object.fromEntries(keys.map((k, i) => [k, String(r[i] ?? '').slice(0, 500)])))
+    const serverMapping = Object.fromEntries(keys.map((k, i) => [k, targetOf(mapping[i] ?? 'skip', newNames[i] ?? '')]))
+    return { rows, mapping: serverMapping }
+  }, [file, headers, data, mappingIssues, phoneCol, mapping, newNames])
 
-  const count = (s: RowResult['status']) => results.filter((r) => r.status === s).length
-  const sum = { total: results.length, created: count('new'), updated: count('updated'), skipped: count('skipped'), duplicates: count('duplicate'), errors: count('error') }
-  const problemRows = results.filter((r) => r.status === 'error' || r.status === 'duplicate')
+  // the server classifies every row (new / updated / skipped / duplicate / error) without writing anything
+  useEffect(() => {
+    if (!payload) { setPrev({ state: 'idle' }); return }
+    if (payload.rows.length > MAX_ROWS) { setPrev({ state: 'error', error: `This file has ${fmtNum(payload.rows.length)} rows. Split it into files of up to ${fmtNum(MAX_ROWS)} rows.` }); return }
+    let live = true
+    setPrev({ state: 'loading' })
+    const t = setTimeout(() => {
+      void api.post<UploadPreview>('/api/admin/profiles/import/preview', { rows: payload.rows, mapping: payload.mapping, existing: existingMode }).then((r) => {
+        if (live) setPrev(r.ok ? { state: 'ok', data: r.data } : { state: 'error', error: r.error })
+      })
+    }, 500)
+    return () => { live = false; clearTimeout(t) }
+  }, [payload, existingMode, prevTick])
+
+  const summary: ImportSummary = prev.data?.summary ?? { new: 0, updated: 0, skipped: 0, duplicates: 0, errors: 0 }
+  const sum = { total: data.length, created: summary.new, updated: summary.updated, skipped: summary.skipped, duplicates: summary.duplicates, errors: summary.errors }
+  const problemRows: ProblemRow[] = (prev.data?.lines ?? []).filter((l) => l.status === 'error' || l.status === 'duplicate').map((l) => ({ row: data[l.line - 2] ?? [], line: l.line, status: l.status as 'error' | 'duplicate', error: l.error }))
 
   const downloadErrors = () => {
     downloadCsv(`error_rows_${(file?.name ?? 'upload').replace(/\.\w+$/, '')}.csv`, [[...headers, 'line', 'problem'], ...problemRows.map((r) => [...r.row, r.line, r.error ?? ''])])
@@ -153,24 +166,42 @@ export default function UploadPage() {
   }
   const downloadSample = () => downloadCsv('mendeez_customer_upload_template.csv', TEMPLATE)
 
-  const canImport = !!file && mappingIssues.length === 0 && sum.created + sum.updated > 0 && importing === null && source.trim() !== ''
-  const timer = useRef<ReturnType<typeof setInterval> | null>(null)
-  useEffect(() => () => { if (timer.current) clearInterval(timer.current) }, [])
+  const previewOk = prev.state === 'ok'
+  const canImport = !!file && previewOk && mappingIssues.length === 0 && sum.created + sum.updated > 0 && importing === null && source.trim() !== ''
 
-  const doImport = () => {
-    if (!file) return
+  // the file goes up in small chunks: each request imports CHUNK rows, so none of them runs for long
+  const doImport = async () => {
+    if (!file || !payload || !prev.data) return
+    const todo = prev.data.lines.filter((l) => l.status === 'new' || l.status === 'updated')
+    const cons = { whatsapp: consent.whatsapp, sms: consent.sms, email: consent.email, push: consent.push, popup: consent.popup }
+    let uploadId: string | undefined
+    const totals = { new: 0, updated: 0, skipped: 0, errors: 0 }
+    const issues: Array<{ line: number; error: string }> = []
+    setImportIssues([])
     setImporting(0)
-    let p = 0
-    timer.current = setInterval(() => {
-      p += 20
-      setImporting(Math.min(p, 100))
-      if (p >= 100) {
-        if (timer.current) clearInterval(timer.current)
-        toast.success(`Preview only: ${fmtNum(sum.created + sum.updated)} customers would be imported`, { description: `${fmtNum(sum.created)} new, ${fmtNum(sum.updated)} updated, ${fmtNum(sum.errors)} rows had errors. No profiles were changed.` })
+    for (let i = 0; i < todo.length; i += CHUNK) {
+      const part = todo.slice(i, i + CHUNK)
+      const last = i + CHUNK >= todo.length
+      const r = await api.post<{ uploadId: string; summary: ImportSummary; errors: Array<{ line: number; error: string }> }>('/api/admin/profiles/import', {
+        rows: part.map((l) => payload.rows[l.line - 2]), lines: part.map((l) => l.line), mapping: payload.mapping, existing: existingMode,
+        fileName: file.name, source: source.trim(), consent: cons, last, ...(uploadId ? { uploadId } : { initial: { total: data.length, skipped: sum.skipped, duplicates: sum.duplicates, errors: sum.errors } }),
+      })
+      if (!r.ok) {
+        toast.error(`Import stopped after ${fmtNum(totals.new + totals.updated)} customers: ${r.error}`)
         setImporting(null)
-        reset()
+        history.reload()
+        return
       }
-    }, 260)
+      uploadId = r.data.uploadId
+      totals.new += r.data.summary.new; totals.updated += r.data.summary.updated; totals.skipped += r.data.summary.skipped; totals.errors += r.data.summary.errors
+      issues.push(...r.data.errors)
+      setImporting(Math.round(Math.min(i + CHUNK, todo.length) / todo.length * 100))
+    }
+    setImporting(null)
+    toast.success(`Imported ${fmtNum(totals.new + totals.updated)} customers`, { description: `${fmtNum(totals.new)} new, ${fmtNum(totals.updated)} updated${sum.errors + sum.duplicates + totals.errors ? `, ${fmtNum(sum.errors + sum.duplicates + totals.errors)} rows were not imported` : ''}.` })
+    history.reload()
+    reset()
+    setImportIssues(issues)
   }
 
   const optedChannels = CHANNELS.filter((c) => consent[c])
@@ -199,6 +230,18 @@ export default function UploadPage() {
           { label: 'Review and import', disabled: !file },
         ]}
       />
+
+      {importIssues.length > 0 && (
+        <Alert variant="destructive" className="mb-6">
+          <AlertTriangle />
+          <AlertTitle>{fmtNum(importIssues.length)} row{importIssues.length === 1 ? '' : 's'} could not be imported</AlertTitle>
+          <AlertDescription>
+            <ul className="list-inside list-disc">{importIssues.slice(0, 5).map((e) => <li key={e.line}>Line {e.line}: {e.error}</li>)}</ul>
+            {importIssues.length > 5 && <p>and {fmtNum(importIssues.length - 5)} more.</p>}
+            <Button variant="outline" size="sm" className="mt-2" onClick={() => downloadCsv('import_errors.csv', [['line', 'problem'], ...importIssues.map((e) => [e.line, e.error])])}><Download />Download list</Button>
+          </AlertDescription>
+        </Alert>
+      )}
 
       <div className="space-y-6">
         <div id="step-file" className="scroll-mt-4"><SectionCard title="1. Choose a file" description="CSV or Excel (.xlsx). The first row must be the column headings.">
@@ -276,7 +319,7 @@ export default function UploadPage() {
                   <RadioGroup value={existingMode} onValueChange={(v) => setExistingMode(v as 'update' | 'skip')}>
                     <label className="flex cursor-pointer items-start gap-3 rounded-md border p-3 text-sm transition-colors hover:bg-muted has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50 has-[[data-checked]]:border-primary">
                       <RadioGroupItem value="update" className="mt-0.5" />
-                      <span><span className="font-medium">Update them</span><span className="block text-muted-foreground">Fill in the fields from this file. Existing values are overwritten when the file has a value.</span></span>
+                      <span><span className="font-medium">Update them</span><span className="block text-muted-foreground">Fill in blank fields from this file. Values a customer already has are kept, and an earlier opt-out is never reversed.</span></span>
                     </label>
                     <label className="flex cursor-pointer items-start gap-3 rounded-md border p-3 text-sm transition-colors hover:bg-muted has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50 has-[[data-checked]]:border-primary">
                       <RadioGroupItem value="skip" className="mt-0.5" />
@@ -306,9 +349,11 @@ export default function UploadPage() {
               </div>
             </SectionCard></div>
 
-            <div id="step-review" className="scroll-mt-4"><SectionCard title="4. Review before importing" description={phoneCol === undefined ? 'Map the Phone column to see the summary.' : `${fmtNum(sum.total)} rows checked.`}>
+            <div id="step-review" className="scroll-mt-4"><SectionCard title="4. Review before importing" description={phoneCol === undefined ? 'Map the Phone column to see the summary.' : prev.state === 'ok' ? `${fmtNum(sum.total)} rows checked.` : 'Checking the rows…'}>
               <div className="space-y-4">
-                {phoneCol !== undefined && (
+                {phoneCol !== undefined && prev.state === 'error' && <ErrorState title="Could not check the file" description={prev.error} onRetry={() => setPrevTick((t) => t + 1)} />}
+                {phoneCol !== undefined && (prev.state === 'loading' || prev.state === 'idle') && <div className="space-y-2" aria-busy="true"><p className="text-sm text-muted-foreground">Checking {fmtNum(data.length)} rows against your customers…</p><Skeleton className="h-16 w-full" /></div>}
+                {phoneCol !== undefined && prev.state === 'ok' && (
                   <>
                     <dl className="grid grid-cols-2 gap-y-4 sm:grid-cols-3 xl:grid-cols-5 xl:divide-x">
                       {([
@@ -363,7 +408,7 @@ export default function UploadPage() {
                 )}
                 <div className="flex justify-end gap-2 border-t pt-4">
                   <Button variant="outline" onClick={reset} disabled={importing !== null}>Cancel</Button>
-                  <Button onClick={doImport} disabled={!canImport}>Import {fmtNum(sum.created + sum.updated)} customers</Button>
+                  <Button onClick={() => void doImport()} disabled={!canImport}>Import {fmtNum(sum.created + sum.updated)} customers</Button>
                 </div>
               </div>
             </SectionCard></div>
@@ -380,20 +425,22 @@ export default function UploadPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {history.length === 0 && (
+              {history.loading && !history.data && <TableRow><TableCell colSpan={9}><Skeleton className="h-8 w-full" /></TableCell></TableRow>}
+              {history.error && !history.data && <TableRow><TableCell colSpan={9}><ErrorState title="Could not load the upload history" description={history.error} onRetry={history.reload} /></TableCell></TableRow>}
+              {history.data && history.data.uploads.length === 0 && (
                 <TableRow><TableCell colSpan={9}><EmptyState icon={FileSpreadsheet} title="No uploads yet" description="Imports you run appear here with their results." action={<Button variant="outline" onClick={() => inputRef.current?.click()}>Choose file</Button>} /></TableCell></TableRow>
               )}
-              {history.map((h) => (
+              {history.data?.uploads.map((h) => (
                 <TableRow key={h.id}>
                   <TableCell><p className="font-medium">{h.file}</p><p className="text-xs text-muted-foreground">{h.source}</p></TableCell>
                   <TableCell>{h.by}</TableCell>
-                  <TableCell className="text-muted-foreground tabular-nums">{h.at}</TableCell>
+                  <TableCell className="text-muted-foreground tabular-nums">{fmtDateTime(h.at)}</TableCell>
                   <TableCell className="text-right tabular-nums">{fmtNum(h.rows)}</TableCell>
                   <TableCell className="text-right tabular-nums">{fmtNum(h.created)}</TableCell>
                   <TableCell className="text-right tabular-nums">{fmtNum(h.updated)}</TableCell>
                   <TableCell className="text-right tabular-nums">{fmtNum(h.skipped)}</TableCell>
                   <TableCell className="text-right tabular-nums">{fmtNum(h.errors)}</TableCell>
-                  <TableCell><Badge variant={h.status === 'completed' ? 'success' : 'warning'}>{h.status === 'completed' ? 'Completed' : 'Completed with errors'}</Badge></TableCell>
+                  <TableCell><Badge variant={h.status === 'completed' ? 'success' : h.status === 'failed' ? 'destructive' : 'warning'}>{h.status === 'completed' ? 'Completed' : h.status === 'completed with errors' ? 'Completed with errors' : h.status === 'failed' ? 'Failed' : 'Importing'}</Badge></TableCell>
                 </TableRow>
               ))}
             </TableBody>

@@ -1,8 +1,5 @@
-// Home screen helpers, calendar occasions and live "Find buyers for" cards.
-import { customers, products } from '@/data/collections'
-import type { Customer } from '@/data/types'
-import { fmtRs } from '@/lib/format'
-import { TODAY } from '@/lib/dates'
+// Home screen types and helpers. All figures come from /api/admin/home/* (src/server/admin/reports.ts); nothing here is sample data.
+import type { Channel } from '@/data/types'
 
 const DAY = 86_400_000
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -12,8 +9,9 @@ export function parseIso(iso: string) {
   const [y, m, d] = iso.split('-').map(Number)
   return Date.UTC(y, m - 1, d)
 }
-export function daysUntil(iso: string) {
-  return Math.round((parseIso(iso) - TODAY) / DAY)
+/** Whole days from `today` to `iso` (both "YYYY-MM-DD"; `today` is the server's Karachi date). */
+export function daysUntil(iso: string, today: string) {
+  return Math.round((parseIso(iso) - parseIso(today)) / DAY)
 }
 export function fmtDate(iso: string) {
   const t = new Date(parseIso(iso))
@@ -25,73 +23,37 @@ export function countdownLabel(n: number) {
   return `${n} days`
 }
 
-export interface Occasion {
-  id: string
-  name: string
-  date: string // ISO yyyy-mm-dd
-  kind: 'Occasion' | 'Sale' | 'Custom'
-  note?: string
-  custom?: boolean
+/** "Thu 24 Dec, 3:00 pm" in Pakistan time, from an ISO instant. */
+export function fmtWhen(iso: string) {
+  const t = new Date(new Date(iso).getTime() + 5 * 3_600_000)
+  const h = t.getUTCHours()
+  const mm = String(t.getUTCMinutes()).padStart(2, '0')
+  return `${DOW[t.getUTCDay()]} ${t.getUTCDate()} ${MONTHS[t.getUTCMonth()]}, ${h % 12 || 12}:${mm} ${h < 12 ? 'am' : 'pm'}`
 }
 
-export const defaultOccasions: Occasion[] = [
-  { id: 'o1', name: 'Quaid-e-Azam Day', date: '2026-12-25', kind: 'Occasion', note: 'Public holiday' },
-  { id: 'o2', name: 'New Year Sale', date: '2027-01-01', kind: 'Sale', note: 'Winter clearance' },
-  { id: 'o3', name: 'Ramadan begins', date: '2027-02-08', kind: 'Occasion', note: 'Expected date, depends on moon sighting' },
-  { id: 'o4', name: 'Pakistan Day', date: '2027-03-23', kind: 'Occasion' },
-  { id: 'o5', name: 'Eid-ul-Fitr', date: '2027-03-10', kind: 'Occasion', note: 'Expected date, depends on moon sighting' },
-  { id: 'o6', name: 'Eid-ul-Adha', date: '2027-05-17', kind: 'Occasion', note: 'Expected date, depends on moon sighting' },
-  { id: 'o7', name: 'Independence Day', date: '2027-08-14', kind: 'Occasion' },
-  { id: 'o8', name: '11.11 Sale', date: '2027-11-11', kind: 'Sale' },
-  { id: 'o9', name: 'White Friday', date: '2027-11-26', kind: 'Sale' },
-]
+export interface Occasion { id: string; name: string; date: string; recurring: boolean; builtin: boolean }
+export interface UpcomingItem { kind: 'campaign' | 'journey'; id: string; name: string; channel: Channel | null; at: string; detail: string }
+export interface ChecklistItem { id: string; label: string; done: boolean; href: string | null }
+export interface HomeProduct { id: string; title: string; price: number; salePrice: number | null; image: string | null; category: string | null }
 
-// ---------- Find buyers for ----------
-export interface BuyerTarget {
-  id: string
-  kind: 'New product'
-  title: string
-  subtitle: string
-  image?: string
-  category: string
-  likely: number // customers who bought in this category before
-  signals: string[]
-  matches: Customer[] // best matches first
+export interface HomeSummary {
+  today: string
+  sentToday: { total: number; byChannel: Record<Channel, number>; truncated: boolean }
+  upcoming: UpcomingItem[]
+  occasions: Occasion[]
+  audience: {
+    customers: number
+    segments: number
+    optedIn: { whatsapp: number; sms: number; email: number; push: number }
+    lifecycle: Array<{ key: 'new' | 'active' | 'at-risk' | 'lapsed'; count: number }>
+  }
+  campaigns: { total: number; drafts: number }
+  setup: { channels: { whatsapp: boolean; sms: boolean; email: boolean; push: boolean; shopify: boolean }; items: ChecklistItem[] }
+  products: HomeProduct[]
 }
 
-const rfmTotal = (c: Customer) => c.rfm.r + c.rfm.f + c.rfm.m
+export interface Suggestion { id: string; title: string; detail: string; href: string }
+export interface SuggestionsData { suggestions: Suggestion[]; source: string }
 
-/** One card per Shopify product. Likely buyers are customers who have ordered in the product's category. */
-export function buyerTargets(): BuyerTarget[] {
-  return products.map((p) => {
-    const matches = customers.filter((c) => c.totalOrders > 0 && c.topCategories.includes(p.category)).sort((a, b) => rfmTotal(b) - rfmTotal(a))
-    const price = p.salePrice ?? p.price
-    return {
-      id: p.id,
-      kind: 'New product',
-      title: p.title,
-      subtitle: p.salePrice ? `${fmtRs(price)} · was ${fmtRs(p.price)}` : fmtRs(price),
-      image: p.image || undefined,
-      category: p.category,
-      likely: matches.length,
-      signals: [`Bought ${p.category} before`],
-      matches,
-    }
-  })
-}
-
-// ---------- Reach customers who ----------
-export interface Shortcut {
-  id: string
-  title: string
-  description: string
-}
-
-// Sizes, rules and reach are derived from the customer base in liveShortcuts.ts.
-export const shortcuts: Shortcut[] = [
-  { id: 'r1', title: 'Ordered 3+ times', description: 'Loyal repeat buyers' },
-  { id: 'r2', title: 'Stopped ordering', description: 'No order in 60+ days' },
-  { id: 'r3', title: 'Spend the most', description: 'Top 10% by total spent' },
-  { id: 'r4', title: 'Only buy on sale', description: 'Every order had a discount' },
-  { id: 'r5', title: 'Want a matching product', description: 'Bought a shirt, no trousers yet' },
-]
+export interface TopBuyer { id: string; name: string | null; city: string | null; orders: number; score: number; channels: string[] }
+export interface ProductBuyers { likely: number; top: TopBuyer[] }

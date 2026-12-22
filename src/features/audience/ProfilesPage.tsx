@@ -1,41 +1,49 @@
 "use client"
 
-import { useDeferredValue, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { ArrowDown, ArrowUp, Download, Search, Users, X } from 'lucide-react'
-import { toast } from 'sonner'
 import { PageHeader } from '@/components/app/page-header'
 import { FilterBar } from '@/components/app/filter-bar'
 import { SectionCard } from '@/components/app/section-card'
 import { channelMeta } from '@/components/app/channel'
 import { EmptyState } from '@/components/app/empty-state'
+import { ErrorState } from '@/components/app/error-state'
 import { StatCard } from '@/components/app/stat-card'
+import { TableSkeleton } from '@/components/app/table-skeleton'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { useApiQuery, withQuery } from '@/lib/api-client'
 import { fmtNum, fmtRs } from '@/lib/format'
-import type { Channel } from '@/data/types'
-import { CITIES, fmtDate, getPool, phoneDigits } from './pool'
-import type { Profile } from './pool'
-import { computeAudience } from './rules'
-import { logExport, useMerges, useSegmentDefs } from './store'
-import { downloadCsv } from '@/lib/csv'
-import { PROFILE_HEAD, profileRow } from './parts'
+import type { ProfileList, ProfileRow, ProfileStats } from '@/server/admin/audience-types'
+import { fmtDate } from './lib'
+import { CITIES } from './rules'
+import { useSegmentDefs } from './store'
+import { exportCsv, profileName, Txt } from './parts'
 import { SimpleSelect } from '@/components/app/simple-select'
 
-const PAGE = 25
+const PAGE = 50
 const ALL = 'all'
 type SortKey = 'name' | 'totalOrders' | 'totalSpent' | 'lastOrder'
+type Channel = 'whatsapp' | 'sms' | 'email' | 'push'
+const CHANNELS: Channel[] = ['whatsapp', 'sms', 'email', 'push']
 
 export const lifecycleVariant = (l: string) => (l === 'active' ? 'success' : l === 'new' ? 'info' : l === 'at-risk' ? 'warning' : 'outline') as 'success' | 'info' | 'warning' | 'outline'
 
+/** The value after a short pause, so a request is not sent on every keystroke. */
+function useDebounced<T>(value: T, ms = 350): T {
+  const [v, setV] = useState(value)
+  useEffect(() => { const t = setTimeout(() => setV(value), ms); return () => clearTimeout(t) }, [value, ms])
+  return v
+}
+
 export default function ProfilesPage() {
   const defs = useSegmentDefs()
-  useMerges()
   const [q, setQ] = useState('')
-  const dq = useDeferredValue(q)
+  const dq = useDebounced(q.trim())
   const [city, setCity] = useState(ALL)
   const [lifecycle, setLifecycle] = useState(ALL)
   const [gender, setGender] = useState(ALL)
@@ -45,48 +53,25 @@ export default function ProfilesPage() {
   const [buyer, setBuyer] = useState(ALL)
   const [pageState, setPageState] = useState({ key: '', n: 0 })
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'totalSpent', dir: -1 })
+  const [exporting, setExporting] = useState(false)
 
-  const pool = getPool()
   const filtersActive = [city, lifecycle, gender, language, optin, segment, buyer].some((f) => f !== ALL) || q !== ''
-
-  const result = useMemo(() => {
-    const qq = dq.trim().toLowerCase()
-    const qd = qq.replace(/\D/g, '')
-    const qdLocal = qd.replace(/^0+/, '')
-    const segIds = segment !== ALL ? new Set(computeAudience(defs.find((d) => d.id === segment)?.rules ?? []).ids) : null
-    const list = pool.filter((c) => {
-      if (c.mergedInto) return false
-      if (city !== ALL && c.city !== city) return false
-      if (lifecycle !== ALL && c.lifecycle !== lifecycle) return false
-      if (gender !== ALL && c.gender !== gender) return false
-      if (language !== ALL && c.language !== language) return false
-      if (optin !== ALL && !c.consent[optin as Channel]?.optedIn) return false
-      if (buyer === 'bought' && c.totalOrders === 0) return false
-      if (buyer === 'never' && c.totalOrders > 0) return false
-      if (segIds && !segIds.has(c.idx)) return false
-      if (qq) {
-        const hit = c.name.toLowerCase().includes(qq) || (c.email ?? '').toLowerCase().includes(qq) || (qd.length >= 3 && phoneDigits(c.phone).includes(qdLocal || qd))
-        if (!hit) return false
-      }
-      return true
-    })
-    const { key, dir } = sort
-    list.sort((a, b) => {
-      const av = key === 'name' ? a.name : key === 'lastOrder' ? a.lastOrder ?? '' : a[key]
-      const bv = key === 'name' ? b.name : key === 'lastOrder' ? b.lastOrder ?? '' : b[key]
-      return (av < bv ? -1 : av > bv ? 1 : 0) * dir
-    })
-    return list
-  }, [pool, dq, city, lifecycle, gender, language, optin, segment, buyer, sort, defs])
-
-  const filterKey = [dq, city, lifecycle, gender, language, optin, segment, buyer, sort.key, sort.dir].join('|')
+  const filters = {
+    q: dq || undefined, city: city === ALL ? undefined : city, lifecycle: lifecycle === ALL ? undefined : lifecycle, gender: gender === ALL ? undefined : gender,
+    language: language === ALL ? undefined : language, consent: optin === ALL ? undefined : optin, segment: segment === ALL ? undefined : segment, buyer: buyer === ALL ? undefined : buyer,
+    sort: sort.key, dir: sort.dir === 1 ? 'asc' : 'desc',
+  }
+  const filterKey = JSON.stringify(filters)
   const page = pageState.key === filterKey ? pageState.n : 0
   const setPage = (fn: (p: number) => number) => setPageState({ key: filterKey, n: fn(page) })
 
-  const pages = Math.max(1, Math.ceil(result.length / PAGE))
-  const rows = result.slice(page * PAGE, page * PAGE + PAGE)
-  const active = pool.filter((c) => !c.mergedInto)
-  const reachable = active.filter((c) => c.consent.whatsapp.optedIn || c.consent.sms.optedIn || c.consent.email.optedIn).length
+  const list = useApiQuery<ProfileList>(withQuery('/api/admin/profiles', { ...filters, limit: PAGE, offset: page * PAGE }))
+  const stats = useApiQuery<ProfileStats>('/api/admin/profiles/stats')
+
+  const rows = list.data?.rows ?? []
+  const total = list.data?.total ?? 0
+  const pages = Math.max(1, Math.ceil(total / PAGE))
+  const noCustomersAtAll = !!stats.data && stats.data.total === 0 && !filtersActive
 
   const reset = () => { setQ(''); setCity(ALL); setLifecycle(ALL); setGender(ALL); setLanguage(ALL); setOptin(ALL); setSegment(ALL); setBuyer(ALL) }
   const toggleSort = (key: SortKey) => setSort((s) => (s.key === key ? { key, dir: (s.dir * -1) as 1 | -1 } : { key, dir: key === 'name' ? 1 : -1 }))
@@ -98,15 +83,15 @@ export default function ProfilesPage() {
     </TableHead>
   )
 
-  const exportList = () => {
-    downloadCsv('customer_profiles.csv', [PROFILE_HEAD, ...result.map(profileRow)])
-    logExport('Customer profiles (filtered list)', result.length)
-    toast.success(`Exported ${fmtNum(result.length)} profiles`, { description: 'The export has been logged.' })
+  const exportList = async () => {
+    setExporting(true)
+    await exportCsv('/api/admin/profiles/export', filters, 'customer_profiles.csv')
+    setExporting(false)
   }
 
   const allOpt = (label: string, o: { value: string; label: string }[]) => [{ value: ALL, label }, ...o]
 
-  if (active.length === 0) {
+  if (noCustomersAtAll) {
     return (
       <div>
         <PageHeader title="Customer profiles" description="One profile per customer, combining online and in-store data from every source." />
@@ -117,6 +102,9 @@ export default function ProfilesPage() {
     )
   }
 
+  const s = stats.data
+  const optedLine = s ? CHANNELS.filter((c) => c !== 'whatsapp').map((c) => `${channelMeta[c].label} ${fmtNum(s.optedIn[c])}`).join(' · ') : undefined
+
   return (
     <div>
       <PageHeader
@@ -124,28 +112,29 @@ export default function ProfilesPage() {
         description="One profile per customer, combining online and in-store data from every source."
         actions={
           <>
-            <Button variant="outline" onClick={exportList} disabled={!result.length}><Download />Export CSV</Button>
+            <Button variant="outline" onClick={exportList} disabled={!total || exporting}><Download />{exporting ? 'Exporting…' : 'Export CSV'}</Button>
             <Button nativeButton={false} render={<Link href="/audience/upload" />}>Upload customer data</Button>
           </>
         }
       />
 
       <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="Profiles" value={fmtNum(active.length)} hint="After merging duplicates" />
-        <StatCard label="Have ordered" value={fmtNum(active.filter((c) => c.totalOrders > 0).length)} hint="Online or in-store" />
-        <StatCard label="Reachable (any channel)" value={fmtNum(reachable)} hint="Opted in on WhatsApp, SMS or email" />
-        <StatCard label="Matching filters" value={fmtNum(result.length)} hint={filtersActive ? 'Filters applied' : 'No filters'} />
+        <StatCard label="Profiles" value={s ? fmtNum(s.total) : '–'} loading={stats.loading && !s} hint="After merging duplicates" />
+        <StatCard label="Have ordered" value={s ? fmtNum(s.ordered) : '–'} loading={stats.loading && !s} hint="Online or in-store" />
+        <StatCard label="Opted in on WhatsApp" value={s ? fmtNum(s.optedIn.whatsapp) : '–'} loading={stats.loading && !s} hint={optedLine} />
+        <StatCard label="Matching filters" value={list.data ? fmtNum(total) : '–'} loading={list.loading && !list.data} hint={filtersActive ? 'Filters applied' : 'No filters'} />
       </div>
+      {stats.error && !s && <p role="alert" className="mb-4 text-sm text-destructive">Could not load the totals: {stats.error}</p>}
 
       <SectionCard
         flush
         footer={
           <div className="flex w-full flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-            <span className="tabular-nums">{result.length ? `${fmtNum(page * PAGE + 1)}–${fmtNum(Math.min(result.length, (page + 1) * PAGE))} of ${fmtNum(result.length)} customers` : '0 customers'}</span>
+            <span className="tabular-nums">{total ? `${fmtNum(page * PAGE + 1)}–${fmtNum(Math.min(total, (page + 1) * PAGE))} of ${fmtNum(total)} customers${list.data?.capped ? ' (first matches only: narrow the search)' : ''}` : list.loading ? 'Loading…' : '0 customers'}</span>
             <nav aria-label="Pagination" className="flex items-center gap-2">
-              <Button variant="outline" size="sm" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>Previous</Button>
+              <Button variant="outline" size="sm" disabled={page === 0 || list.loading} onClick={() => setPage((p) => p - 1)}>Previous</Button>
               <span className="tabular-nums">Page {fmtNum(page + 1)} of {fmtNum(pages)}</span>
-              <Button variant="outline" size="sm" disabled={page >= pages - 1} onClick={() => setPage((p) => p + 1)}>Next</Button>
+              <Button variant="outline" size="sm" disabled={page >= pages - 1 || list.loading} onClick={() => setPage((p) => p + 1)}>Next</Button>
             </nav>
           </div>
         }
@@ -160,56 +149,65 @@ export default function ProfilesPage() {
             <SimpleSelect aria-label="Filter by lifecycle" className="w-36" value={lifecycle} onChange={setLifecycle} options={allOpt('Any lifecycle', [['new', 'New'], ['active', 'Active'], ['at-risk', 'At risk'], ['lapsed', 'Lapsed']].map(([c, l]) => ({ value: c, label: l })))} />
             <SimpleSelect aria-label="Filter by gender" className="w-32" value={gender} onChange={setGender} options={allOpt('Any gender', [{ value: 'female', label: 'Female' }, { value: 'male', label: 'Male' }])} />
             <SimpleSelect aria-label="Filter by language" className="w-36" value={language} onChange={setLanguage} options={allOpt('Any language', [{ value: 'English', label: 'English' }, { value: 'Urdu', label: 'Urdu' }])} />
-            <SimpleSelect aria-label="Filter by consent" className="w-40" value={optin} onChange={setOptin} options={allOpt('Any consent', (['whatsapp', 'sms', 'email', 'push'] as Channel[]).map((c) => ({ value: c, label: `Opted in: ${channelMeta[c].label}` })))} />
+            <SimpleSelect aria-label="Filter by consent" className="w-40" value={optin} onChange={setOptin} options={allOpt('Any consent', CHANNELS.map((c) => ({ value: c, label: `Opted in: ${channelMeta[c].label}` })))} />
             <SimpleSelect aria-label="Filter by segment" className="w-44" value={segment} onChange={setSegment} options={allOpt('Any segment', defs.map((d) => ({ value: d.id, label: d.name })))} />
             <SimpleSelect aria-label="Filter by order history" className="w-36" value={buyer} onChange={setBuyer} options={allOpt('Buyers & non-buyers', [{ value: 'bought', label: 'Has ordered' }, { value: 'never', label: 'Never ordered' }])} />
             {filtersActive && <Button variant="ghost" size="sm" onClick={reset}><X />Reset filters</Button>}
           </FilterBar>
         </div>
 
-          <Table stickyHeader maxHeightClassName="max-h-[calc(100vh-24rem)]">
-            <TableHeader>
-              <TableRow>
-                {sortHead('name', 'Customer')}
-                <TableHead>Phone</TableHead>
-                <TableHead>City</TableHead>
-                {sortHead('totalOrders', 'Orders', true)}
-                {sortHead('totalSpent', 'Spent', true)}
-                {sortHead('lastOrder', 'Last order')}
-                <TableHead>Lifecycle</TableHead>
-                <TableHead>Opted in</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.length === 0 && (
-                <TableRow><TableCell colSpan={8}><EmptyState icon={Users} title="No customers match" description={filtersActive ? 'No customer matches the current search and filters.' : 'There are no customer profiles yet.'} action={filtersActive ? <Button variant="outline" onClick={reset}>Reset filters</Button> : <Button nativeButton={false} render={<Link href="/audience/upload" />}>Upload customer data</Button>} /></TableCell></TableRow>
-              )}
-              {rows.map((c) => <ProfileRow key={c.id} c={c} />)}
-            </TableBody>
-          </Table>
+        {list.error && !list.data ? (
+          <ErrorState title="Could not load customers" description={list.error} onRetry={list.reload} />
+        ) : list.loading && !list.data ? (
+          <TableSkeleton rows={8} columns={8} />
+        ) : (
+          <div className={list.loading ? 'opacity-60 transition-opacity' : undefined} aria-busy={list.loading}>
+            {list.error && <p role="alert" className="px-4 pb-2 text-sm text-destructive">Could not refresh: {list.error} <Button variant="link" size="sm" className="h-auto p-0" onClick={list.reload}>Try again</Button></p>}
+            <Table stickyHeader maxHeightClassName="max-h-[calc(100vh-24rem)]">
+              <TableHeader>
+                <TableRow>
+                  {sortHead('name', 'Customer')}
+                  <TableHead>Phone</TableHead>
+                  <TableHead>City</TableHead>
+                  {sortHead('totalOrders', 'Orders', true)}
+                  {sortHead('totalSpent', 'Spent', true)}
+                  {sortHead('lastOrder', 'Last order')}
+                  <TableHead>Lifecycle</TableHead>
+                  <TableHead>Opted in</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {rows.length === 0 && (
+                  <TableRow><TableCell colSpan={8}><EmptyState icon={Users} title="No customers match" description={filtersActive ? 'No customer matches the current search and filters.' : 'There are no customer profiles yet.'} action={filtersActive ? <Button variant="outline" onClick={reset}>Reset filters</Button> : <Button nativeButton={false} render={<Link href="/audience/upload" />}>Upload customer data</Button>} /></TableCell></TableRow>
+                )}
+                {rows.map((c) => <ProfileRowView key={c.id} c={c} />)}
+              </TableBody>
+            </Table>
+          </div>
+        )}
       </SectionCard>
     </div>
   )
 }
 
-function ProfileRow({ c }: { c: Profile }) {
+function ProfileRowView({ c }: { c: ProfileRow }) {
   return (
     <TableRow>
       <TableCell>
-        <Link href={`/audience/profiles/${c.id}`} className="font-medium hover:underline">{c.name}</Link>
+        <Link href={`/audience/profiles/${c.id}`} className="font-medium hover:underline"><Txt>{profileName(c)}</Txt></Link>
         <p className="text-xs text-muted-foreground">{c.email ?? 'No email'}</p>
       </TableCell>
-      <TableCell className="tabular-nums">{c.phone}</TableCell>
-      <TableCell>{c.city}</TableCell>
+      <TableCell className="tabular-nums">{c.phone ?? '—'}</TableCell>
+      <TableCell>{c.city ?? '—'}</TableCell>
       <TableCell className="text-right tabular-nums">{c.totalOrders}</TableCell>
       <TableCell className="text-right tabular-nums">{fmtRs(c.totalSpent)}</TableCell>
-      <TableCell className="text-muted-foreground tabular-nums">{fmtDate(c.lastOrder)}</TableCell>
+      <TableCell className="text-muted-foreground tabular-nums">{fmtDate(c.lastOrderAt)}</TableCell>
       <TableCell><Badge variant={lifecycleVariant(c.lifecycle)} className="capitalize">{c.lifecycle.replace('-', ' ')}</Badge></TableCell>
       <TableCell>
         <div className="flex gap-1.5">
-          {(['whatsapp', 'sms', 'email', 'push'] as Channel[]).map((ch) => {
+          {CHANNELS.map((ch) => {
             const Icon = channelMeta[ch].icon
-            const on = c.consent[ch].optedIn
+            const on = c.consent[ch]
             return (
               <Tooltip key={ch}>
                 <TooltipTrigger render={<span tabIndex={0} role="img" aria-label={`${channelMeta[ch].label}: ${on ? 'opted in' : 'not opted in'}`} className={`rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50 ${on ? 'text-foreground' : 'text-muted-foreground/40'}`} />}><Icon className="size-4" /></TooltipTrigger>

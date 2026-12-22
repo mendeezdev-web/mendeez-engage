@@ -1,4 +1,4 @@
-import { templates as libraryTemplates } from '@/data/collections'
+import { getLibraryTemplate, libraryLoaded } from './registry'
 import { blockMeta, CHANNELS } from './types'
 import type { BlockType, Cfg, FlowEdge, FlowGraph, FlowNode, Issue, NodeCounts } from './types'
 import { channelMeta } from '@/components/app/channel'
@@ -48,7 +48,7 @@ export function nodeSummary(n: FlowNode): string {
       if (c.kind === 'date') return `${c.offsetDays ?? 0} days before ${c.dateField ?? 'date'}`
       return 'API call'
     case 'send': {
-      const tpl = libraryTemplates.find((t) => t.id === c.templateId)
+      const tpl = getLibraryTemplate(c.templateId)
       const content = tpl?.name ?? c.templateName ?? (c.body ? String(c.body).slice(0, 48) : '')
       return `${(channelMeta[c.channel as Channel]?.label ?? c.channel)} · ${content || 'No content yet'}`
     }
@@ -322,7 +322,10 @@ export function validateGraph(g: FlowGraph): Issue[] {
       case 'send':
         if (!c.channel) err('choose a channel.')
         if (!hasContent(c)) err('pick a template or write the message content.')
-        if (c.channel === 'whatsapp' && c.templateId && libraryTemplates.find((x) => x.id === c.templateId)?.status !== 'approved') err('WhatsApp only sends approved templates. Pick an approved one.')
+        if (c.channel === 'whatsapp') {
+          if (!c.templateId) err('WhatsApp only sends approved templates. Pick an approved WhatsApp template.')
+          else if (libraryLoaded() && getLibraryTemplate(c.templateId)?.status !== 'approved') err('WhatsApp only sends approved templates. Pick an approved one.')
+        }
         if (c.channel === 'email' && !c.templateId && !c.templateName && !String(c.subject ?? '').trim()) err('add an email subject line.')
         break
       case 'wait':
@@ -362,9 +365,14 @@ export function validateGraph(g: FlowGraph): Issue[] {
 
 const ZERO_COUNTS: NodeCounts = { reached: 0, waiting: 0, moved: 0, sent: 0, delivered: 0, clicked: 0, converted: 0, dropped: 0 }
 
-/** Per-block counts. They come from journey events; none are recorded yet, so every block reads 0. */
+/** Zero counts for every block (used before the report has loaded). */
 export function computeCounts(g: FlowGraph): Record<string, NodeCounts> {
   return Object.fromEntries(g.nodes.map((n) => [n.id, { ...ZERO_COUNTS }]))
 }
 
 export const pct = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : 0)
+
+/** Per-block numbers from the report endpoint, in the shape the canvas wants (blocks nobody reached read 0). */
+export function mergeCounts(g: FlowGraph, nodes: Record<string, NodeCounts> | undefined): Record<string, NodeCounts> {
+  return Object.fromEntries(g.nodes.map((n) => [n.id, { ...ZERO_COUNTS, ...(nodes?.[n.id] ?? {}) }]))
+}

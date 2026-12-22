@@ -16,20 +16,22 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Separator } from '@/components/ui/separator'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { DraftWarning, EditorSkeleton, SaveStatus, TemplateGate } from './chrome'
-import { defaultTestList, folders, starterTemplates } from './data'
-import { useDraft, useHistory } from './history'
-import { uid, stripHtml } from './merge'
-import { upsertUserTemplate } from './store'
+import { api as http, useApiQuery, withQuery } from '@/lib/api-client'
+import { emailDocFromRow, emailToPayload, TEMPLATES_API, type TemplateFull, type TemplateList } from './api'
+import { EditorSkeleton, SaveStatus, TemplateLoader } from './chrome'
+import { defaultTestList, folders } from './data'
+import { useHistory } from './history'
+import { uid } from './merge'
+import { useTemplateSave } from './save'
 import { Field, SegField, SelectField, readDataUrl } from './ui'
 import { aiDraftDoc, aiEditBlock, aiSubjectIdeas } from './email/ai'
 import { auditDoc } from './email/audit'
 import { EmailCanvas, EmailDndProvider, type CanvasApi, type Sel } from './email/Canvas'
 import { EditorContext, type SavedTimer, type Upload } from './email/context'
-import { allBlocks, cloneBlock, cloneRow, findBlock, newBlock, newRow, relayout, removeBlock, updateBlock, updateRow, type Block, type EmailDoc, type Row } from './email/model'
+import { cloneBlock, cloneRow, findBlock, newBlock, newRow, relayout, removeBlock, updateBlock, updateRow, type Block, type EmailDoc, type Row } from './email/model'
 import { PreviewDialog } from './email/PreviewDialog'
 import { renderEmailHtml } from './email/render'
-import { docForTemplate, seedSavedBlocks } from './email/seeds'
+import { docForTemplate, READY_MADE, seedSavedBlocks } from './email/seeds'
 import { SenderDetails } from './email/SenderDetails'
 import { BlockSettings, RowSettings } from './email/SettingsPanel'
 import { SidePanel, type SavedBlock } from './email/SidePanel'
@@ -38,14 +40,17 @@ const LS = (k: string) => `engage:${k}`
 
 export default function EmailDesignerPage() {
   const { id } = useParams<{ id: string }>()
-  return <TemplateGate id={id}><Designer key={id} id={id} /></TemplateGate>
+  return <TemplateLoader id={id} channel="email">{(row) => <Designer key={id} id={id} row={row} />}</TemplateLoader>
 }
 
-function Designer({ id }: { id: string }) {
-  const h = useHistory<EmailDoc>(() => docForTemplate(id))
+const BUILT_IN_BLOCKS = seedSavedBlocks()
+
+function Designer({ id, row }: { id: string; row: TemplateFull | null }) {
+  const h = useHistory<EmailDoc>(() => (row ? emailDocFromRow(row, () => docForTemplate('new-blank')) : docForTemplate(id)))
   const doc = h.state
-  const baseName = useMemo(() => starterTemplates.find((t) => t.id === id)?.name ?? 'Untitled email', [id])
-  const [name, setName] = useState(baseName)
+  const startName = useMemo(() => { const k = id.split('-')[1]; const r = READY_MADE.find((x) => x.id === k); return r && r.id !== 'blank' ? r.name : 'Untitled email' }, [id])
+  const [name, setName] = useState(row?.name ?? startName)
+  const [folder] = useState(row?.folder ?? 'Campaigns')
   const [sel, setSel] = useState<Sel>(null)
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop')
   const [mainTab, setMainTab] = useState('design')
@@ -58,35 +63,28 @@ function Designer({ id }: { id: string }) {
   const [tplFolder, setTplFolder] = useState('Campaigns')
   const [saveRow, setSaveRow] = useState<Row | null>(null)
   const [saveName, setSaveName] = useState('')
-  const [savedBlocks, setSavedBlocks] = useState<SavedBlock[]>(() => seedSavedBlocks())
+  const blocksQ = useApiQuery<TemplateList>(withQuery(TEMPLATES_API, { channel: 'email', reusable: 'true', include: 'design', limit: 100 }))
+  const savedBlocks: SavedBlock[] = useMemo(() => [...BUILT_IN_BLOCKS, ...(blocksQ.data?.items ?? []).filter((i) => i.design).map((i) => ({ id: i.id, name: i.name, row: i.design as Row }))], [blocksQ.data])
+  const [tplBusy, setTplBusy] = useState(false)
   const [uploads, setUploads] = useState<Upload[]>([])
   const [savedTimers, setSavedTimers] = useState<SavedTimer[]>([])
   const [testList, setTestList] = useState<string[]>(defaultTestList)
   const [loaded, setLoaded] = useState(false)
-  const [loadFailed, setLoadFailed] = useState(false)
   const [aiText, setAiText] = useState('')
   const [aiBusy, setAiBusy] = useState(false)
 
-  // load drafts and shared lists after hydration
+  // device-local preferences (test addresses, saved timers) are read after hydration; the design itself comes from the database
   useEffect(() => {
     try {
-      const draft = localStorage.getItem(LS(`email:${id}`))
-      if (draft) { const d = JSON.parse(draft) as { doc: EmailDoc; name?: string }; h.reset(d.doc); if (d.name) setName(d.name) }
-      const sb = localStorage.getItem(LS('email-saved-blocks'))
-      if (sb) setSavedBlocks((cur) => [...cur, ...(JSON.parse(sb) as SavedBlock[])])
       const tl = localStorage.getItem(LS('email-test-list'))
       if (tl) setTestList(JSON.parse(tl))
       const tm = localStorage.getItem(LS('email-timers'))
       if (tm) setSavedTimers(JSON.parse(tm))
-    } catch { setLoadFailed(true) }
+    } catch { /* unreadable preferences: start empty */ }
     setLoaded(true)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id])
+  }, [])
 
-  const lastSaved = useDraft(loaded, LS(`email:${id}`), () => ({
-    value: { doc, name },
-    tpl: id.startsWith('new') ? { id, name, channel: 'email', folder: 'Campaigns', language: 'English', subject: doc.sender.subject, preview: doc.sender.preheader || stripHtml(allBlocks(doc).find((b) => b.type === 'paragraph')?.props.html ?? ''), updatedAt: new Date().toISOString().slice(0, 10) } : undefined,
-  }), [doc, name])
+  const save = useTemplateSave({ channel: 'email', initialId: row?.id ?? null, enabled: true, build: () => emailToPayload(doc, name.trim() || 'Untitled email', folder, renderEmailHtml(doc, { vars: null })), deps: [doc, name, folder] })
 
   const persist = (key: string, v: unknown) => { try { localStorage.setItem(LS(key), JSON.stringify(v)) } catch { /* ignore */ } }
 
@@ -168,11 +166,18 @@ function Designer({ id }: { id: string }) {
     }
   }
 
-  const saveReusable = (row: Row, nm: string) => {
-    const entry: SavedBlock = { id: uid('sb'), name: nm, row: cloneRow(row, () => uid('s')) }
-    setSavedBlocks((s) => { const next = [...s, entry]; persist('email-saved-blocks', next.filter((x) => !['sb1', 'sb2'].includes(x.id))); return next })
+  const saveReusable = async (row: Row, nm: string) => {
+    const r = await http.post<TemplateFull>(TEMPLATES_API, { channel: 'email', name: nm, folder: 'General', isReusableBlock: true, design: cloneRow(row, () => uid('s')) })
+    if (!r.ok) { toast.error(`Could not save the block: ${r.error}`); return }
+    blocksQ.reload()
     toast.success(`Saved "${nm}" to reusable blocks`)
     setSideTab('blocks')
+  }
+  const deleteSaved = async (sid: string) => {
+    if (BUILT_IN_BLOCKS.some((b) => b.id === sid)) { toast('Built-in blocks cannot be deleted'); return }
+    const r = await http.del(`${TEMPLATES_API}/${sid}`)
+    if (!r.ok) { toast.error(`Could not delete the block: ${r.error}`); return }
+    blocksQ.reload()
   }
   const saveBlockReusable = (b: Block) => { const row = newRow('1', () => uid('r'), [cloneBlock(b)]); setSaveRow(row); setSaveName(`${b.type} block`) }
 
@@ -183,13 +188,14 @@ function Designer({ id }: { id: string }) {
     setSel({ kind: 'row', id: copy.id })
   }
 
-  const saveAsTemplate = () => {
+  const saveAsTemplate = async () => {
     if (!tplName.trim()) { toast.error('Give the template a name'); return }
-    const tid = uid('utpl')
-    persist(`email:${tid}`, { doc, name: tplName })
-    upsertUserTemplate({ id: tid, name: tplName, channel: 'email', folder: tplFolder, language: 'English', subject: doc.sender.subject, preview: doc.sender.preheader || doc.sender.subject, updatedAt: new Date().toISOString().slice(0, 10) })
+    setTplBusy(true)
+    const r = await http.post<TemplateFull>(TEMPLATES_API, { channel: 'email', ...emailToPayload(doc, tplName.trim(), tplFolder, renderEmailHtml(doc, { vars: null })) })
+    setTplBusy(false)
+    if (!r.ok) { toast.error(`Could not save the copy: ${r.error}`); return }
     setTplOpen(false)
-    toast.success(`Saved as template "${tplName}"`, { description: `Folder: ${tplFolder}. Find it in the template library.` })
+    toast.success(`Saved a copy as "${r.data.name}"`, { description: `Folder: ${tplFolder}. Find it in the template library.` })
   }
 
   const openCode = () => { setCode(doc.customHtml ?? renderEmailHtml(doc, { vars: null })); setCodeOpen(true) }
@@ -205,15 +211,14 @@ function Designer({ id }: { id: string }) {
         description="Drag blocks onto the canvas, select one to edit it. Changes are saved automatically."
         actions={
           <>
-            <SaveStatus at={lastSaved} />
+            <SaveStatus info={save.info} onRetry={() => void save.saveNow()} />
             <Link href="/templates" className={buttonVariants({ variant: 'outline' })}><ArrowLeft /> Templates</Link>
-            <Button variant="outline" onClick={() => { setTplName(name); setTplOpen(true) }}><Save /> Save as template</Button>
+            <Button variant="outline" onClick={() => { setTplName(name); setTplOpen(true) }}><Save /> Save a copy</Button>
             <Button variant="outline" onClick={openCode}><Code2 /> HTML</Button>
             <Button onClick={() => setPreviewOpen(true)}><Eye /> Preview and test</Button>
           </>
         }
       />
-      {loadFailed && <DraftWarning what="email" />}
       {!loaded ? <EditorSkeleton /> : (
       <Tabs value={mainTab} onValueChange={(v) => v && setMainTab(v)}>
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -230,7 +235,7 @@ function Designer({ id }: { id: string }) {
                 <SidePanel
                   tab={sideTab} onTab={setSideTab} body={doc.body} onBody={(patch) => update((d) => ({ ...d, body: { ...d.body, ...patch } }), `body:${Object.keys(patch)[0]}`)}
                   savedBlocks={savedBlocks} onInsertSaved={insertSaved}
-                  onDeleteSaved={(sid) => setSavedBlocks((s) => { const next = s.filter((x) => x.id !== sid); persist('email-saved-blocks', next.filter((x) => !['sb1', 'sb2'].includes(x.id))); return next })}
+                  onDeleteSaved={(sid) => void deleteSaved(sid)}
                   issues={issues} onPickImage={pickImage}
                   onSelectIssue={(i) => { if (i.blockId) { setSel({ kind: 'block', id: i.blockId }) } else if (i.id.startsWith('subject') || i.id.startsWith('pre')) setMainTab('sender') }}
                 />
@@ -305,10 +310,10 @@ function Designer({ id }: { id: string }) {
 
       <Dialog open={tplOpen} onOpenChange={setTplOpen}>
         <DialogContent>
-          <DialogHeader><DialogTitle>Save as template</DialogTitle><DialogDescription>Start new emails from this design later.</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>Save a copy as a new template</DialogTitle><DialogDescription>This design is already saved automatically. A copy is a separate template you can start new emails from.</DialogDescription></DialogHeader>
           <Field label="Template name"><Input value={tplName} onChange={(e) => setTplName(e.target.value)} /></Field>
           <Field label="Folder"><SelectField value={tplFolder} onChange={setTplFolder} options={folders.map((f) => ({ value: f, label: f }))} /></Field>
-          <DialogFooter><Button onClick={saveAsTemplate}><BookmarkPlus /> Save template</Button></DialogFooter>
+          <DialogFooter><Button onClick={() => void saveAsTemplate()} disabled={tplBusy}><BookmarkPlus /> {tplBusy ? 'Saving...' : 'Save copy'}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 
@@ -316,7 +321,7 @@ function Designer({ id }: { id: string }) {
         <DialogContent>
           <DialogHeader><DialogTitle>Save as reusable block</DialogTitle><DialogDescription>Reuse this section in any email, such as a standard header or footer.</DialogDescription></DialogHeader>
           <Field label="Name"><Input value={saveName} placeholder="Standard header" onChange={(e) => setSaveName(e.target.value)} /></Field>
-          <DialogFooter><Button disabled={!saveName.trim()} onClick={() => { if (saveRow) saveReusable(saveRow, saveName.trim()); setSaveRow(null) }}>Save block</Button></DialogFooter>
+          <DialogFooter><Button disabled={!saveName.trim()} onClick={() => { if (saveRow) void saveReusable(saveRow, saveName.trim()); setSaveRow(null) }}>Save block</Button></DialogFooter>
         </DialogContent>
       </Dialog>
     </EditorContext.Provider>

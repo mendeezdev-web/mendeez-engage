@@ -15,12 +15,11 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Skeleton } from '@/components/ui/skeleton'
-import type { Campaign, CampaignType, Channel } from '@/data/types'
-import { TODAY_ISO } from '@/lib/dates'
+import type { CampaignType, Channel } from '@/data/types'
+import { api, useApiQuery } from '@/lib/api-client'
+import { CampaignOptionsProvider, FormSkeleton, problemStep, publishRequest, useCampaignOptions, type CampaignDetail } from './api'
 import {
-  STEPS, campaignActions, draftStore, emptyDraft, triggerLabel, getSegment, newCampaignId, reachFor, typeMeta, validateStep, fmtTime,
-  useCampaigns, useCustomSegments, type CampaignDraft, type Errors,
+  STEPS, draftStore, emptyDraft, getSegment, mergeDraft, reachFor, typeMeta, validateStep, type CampaignDraft, type Errors,
 } from './data'
 import { Field } from './kit'
 import ContentStep from './steps/ContentStep'
@@ -41,38 +40,23 @@ function firstErrors(step: number, errors: Errors) {
   return Object.values(errors).map((message) => ({ step, message }))
 }
 
-function Wizard({ channel }: { channel: Channel }) {
+interface Initial { draft: CampaignDraft; saved: boolean[]; step: number; aiPrompt?: string; campaignId: string | null; rejection?: string }
+
+function Wizard({ channel, initial }: { channel: Channel; initial: Initial }) {
   const router = useRouter()
-  const search = useSearchParams()
-  const editId = search.get('edit')
-  const presetSegment = search.get('segment')
-  const all = useCampaigns()
-  const customSegments = useCustomSegments()
-  const editing = editId ? all.find((c) => c.id === editId) : undefined
-
-  const snapshot = useState(() => (editId ? draftStore.get(editId) : search.get('ai') ? draftStore.takePending(channel) : undefined))[0]
-
-  const [draft, setDraft] = useState<CampaignDraft>(() => {
-    if (snapshot) return snapshot.draft
-    const d = emptyDraft(channel)
-    if (editing) {
-      d.name = editing.name
-      d.type = editing.type
-      d.segment.segmentId = editing.segmentId
-    } else if (presetSegment && getSegment(presetSegment, customSegments)) {
-      d.segment.segmentId = presetSegment
-    }
-    return d
-  })
-  const [saved, setSaved] = useState<boolean[]>(snapshot?.saved ?? [false, false, false, false, false])
-  const [step, setStep] = useState(snapshot?.step ?? 0)
+  const { segments, templates } = useCampaignOptions()
+  const [campaignId, setCampaignId] = useState<string | null>(initial.campaignId)
+  const [draft, setDraft] = useState<CampaignDraft>(initial.draft)
+  const [saved, setSaved] = useState<boolean[]>(initial.saved)
+  const [step, setStep] = useState(initial.step)
+  const [saving, setSaving] = useState(false)
   const [errors, setErrors] = useState<Errors>({})
   const [nameError, setNameError] = useState('')
   const [issues, setIssues] = useState<{ step: number; message: string }[]>([])
   const [publishing, setPublishing] = useState(false)
   const [attempted, setAttempted] = useState(false)
 
-  const segment = getSegment(draft.segment.segmentId, customSegments)
+  const segment = getSegment(draft.segment.segmentId, segments)
   const audience = reachFor(segment, channel)
 
   // Scroll to top when the step changes.
@@ -80,8 +64,8 @@ function Wizard({ channel }: { channel: Channel }) {
 
   // After a failed save, keep validation live so messages clear as fields are fixed.
   useEffect(() => {
-    if (attempted) setErrors(validateStep(step, draft, customSegments))
-  }, [attempted, draft, step, customSegments])
+    if (attempted) setErrors(validateStep(step, draft, segments, templates))
+  }, [attempted, draft, step, segments, templates])
 
   const patch: StepProps['patch'] = (key, value) => {
     setDraft((d) => ({ ...d, [key]: { ...(d[key] as object), ...value } }))
@@ -98,9 +82,23 @@ function Wizard({ channel }: { channel: Channel }) {
     else toast.error(`Save the ${STEPS[step].toLowerCase()} step first.`)
   }
 
-  function saveAndContinue() {
+  /** Saves the wizard state (creates the campaign on the first save). Returns the campaign id, or null after showing the error. */
+  async function persist(nextSaved: boolean[], nextStep: number): Promise<string | null> {
+    const body = { draft, saved: nextSaved, step: nextStep, ...(initial.aiPrompt ? { aiPrompt: initial.aiPrompt } : {}) }
+    if (campaignId) {
+      const r = await api.patch<unknown>(`/api/admin/campaigns/${campaignId}`, body)
+      if (!r.ok) { toast.error(r.error); return null }
+      return campaignId
+    }
+    const r = await api.post<{ id: string }>('/api/admin/campaigns', body)
+    if (!r.ok) { toast.error(r.error); return null }
+    setCampaignId(r.data.id)
+    return r.data.id
+  }
+
+  async function saveAndContinue() {
     if (!draft.name.trim()) { setNameError('Campaign name should not be empty.'); return }
-    const e = validateStep(step, draft, customSegments)
+    const e = validateStep(step, draft, segments, templates)
     if (Object.keys(e).length) {
       setErrors(e)
       setAttempted(true)
@@ -109,61 +107,49 @@ function Wizard({ channel }: { channel: Channel }) {
     }
     setErrors({})
     setAttempted(false)
-    setSaved((s) => s.map((v, i) => (i === step ? true : v)))
+    const nextSaved = saved.map((v, i) => (i === step ? true : v))
+    setSaving(true)
+    const id = await persist(nextSaved, step + 1)
+    setSaving(false)
+    if (!id) return
+    setSaved(nextSaved)
     toast.success(`${STEPS[step]} step saved`)
     setStep(step + 1)
   }
 
-  function buildCampaign(status: Campaign['status']): Campaign {
-    const s = draft.schedule
-    let sendAt: string | undefined
-    if (draft.type === 'one-time' && s.date && s.time) sendAt = `${s.date} ${s.time}`
-    if (draft.type === 'event' && s.triggerEvent) sendAt = `When: ${triggerLabel(s)}`
-    if (draft.type === 'periodic') sendAt = `${s.repeat === 'daily' ? 'Every day' : s.repeat === 'weekly' ? `Every ${s.weekday}` : `Every ${s.customEveryDays} days`} ${fmtTime(s.time)}`
-    return {
-      id: editing?.id ?? newCampaignId(),
-      name: draft.name.trim() || 'Untitled campaign',
-      channel,
-      type: (draft.type ?? 'one-time') as CampaignType,
-      status,
-      sendAt,
-      createdBy: editing?.createdBy ?? 'You',
-      createdAt: editing?.createdAt ?? TODAY_ISO,
-      segmentId: draft.segment.segmentId,
-      audience,
-      sent: editing?.sent ?? 0, delivered: editing?.delivered ?? 0, opened: editing?.opened ?? 0, clicked: editing?.clicked ?? 0,
-      conversions: editing?.conversions ?? 0, revenue: editing?.revenue ?? 0, cost: editing?.cost ?? 0,
-    }
-  }
-
-  function persist(c: Campaign, done = false) {
-    if (editing) campaignActions.update(c.id, c)
-    else campaignActions.add(c)
-    draftStore.save(c.id, { draft, saved: done ? [true, true, true, true, true] : saved, step: done ? 4 : step, aiPrompt: snapshot?.aiPrompt })
-  }
-
-  function saveDraftAndExit() {
+  async function saveDraftAndExit() {
     if (!draft.name.trim()) { setNameError('Campaign name should not be empty.'); return }
-    persist(buildCampaign('draft'))
-    toast.success('Draft saved with all steps. Pick it up from the Campaigns list. This preview forgets drafts when you reload.')
+    setSaving(true)
+    const id = await persist(saved, step)
+    setSaving(false)
+    if (!id) return
+    toast.success('Draft saved. Pick it up from the Campaigns list.')
     router.push('/campaigns')
   }
 
-  function publish() {
+  async function publish() {
     const found: { step: number; message: string }[] = []
-    for (let i = 0; i < 4; i++) found.push(...firstErrors(i, validateStep(i, draft, customSegments)))
+    for (let i = 0; i < 4; i++) found.push(...firstErrors(i, validateStep(i, draft, segments, templates)))
     if (!draft.name.trim()) found.unshift({ step: 0, message: 'Campaign name should not be empty.' })
     setIssues(found)
     if (found.length || saved.slice(0, 4).some((v) => !v)) return
     setPublishing(true)
-    const needsApproval = audience > draft.schedule.approvalThreshold
-    const status: Campaign['status'] = needsApproval ? 'pending-approval' : draft.type === 'event' ? 'active' : 'scheduled'
-    persist(buildCampaign(status), true)
-    toast.success(needsApproval ? 'Sent for manager approval. It will send once approved.' : draft.type === 'event' ? 'Campaign published and live.' : 'Campaign published and scheduled.')
+    const id = await persist([true, true, true, true, true], 4)
+    if (!id) { setPublishing(false); return }
+    const r = await publishRequest(id)
+    if (!r.ok) {
+      setPublishing(false)
+      setIssues((r.problems.length ? r.problems : [r.error]).map((message) => ({ step: problemStep(message), message })))
+      toast.error(r.problems.length ? 'The campaign is not ready to publish. See the list on the right.' : r.error)
+      return
+    }
+    toast.success(
+      r.data.needsApproval ? 'Sent for manager approval. It will send once approved.' : draft.type === 'event' ? 'Campaign published and live.' : 'Campaign scheduled. It will send at the time you chose.',
+    )
     router.push('/campaigns')
   }
 
-  const stepProps: StepProps = { draft, errors, patch, customSegments, audience, goToStep: goTo }
+  const stepProps: StepProps = { draft, errors, patch, segments, audience, goToStep: goTo }
   const errorCount = Object.keys(errors).length
   const label = channelMeta[channel].label
 
@@ -201,14 +187,21 @@ function Wizard({ channel }: { channel: Channel }) {
   return (
     <>
       <PageHeader
-        title={`${editing ? 'Edit' : 'Create'} ${label} campaign`}
+        title={`${campaignId ? 'Edit' : 'Create'} ${label} campaign`}
         description="Complete each step and save it. Drafts can be left and finished later."
         actions={
           <>
-            <Button variant="outline" onClick={saveDraftAndExit}>Save draft and exit</Button>
+            <Button variant="outline" onClick={saveDraftAndExit} disabled={saving || publishing}>Save draft and exit</Button>
           </>
         }
       />
+
+      {initial.rejection && (
+        <Alert className="mb-6">
+          <AlertTitle>A manager sent this campaign back</AlertTitle>
+          <AlertDescription>{initial.rejection}</AlertDescription>
+        </Alert>
+      )}
 
       <SectionCard className="mb-6">
         <div className="flex flex-wrap items-start gap-4">
@@ -219,7 +212,7 @@ function Wizard({ channel }: { channel: Channel }) {
             <Badge variant="outline">Draft</Badge>
             <ChannelBadge channel={channel} />
             <Badge variant="secondary">{typeMeta[draft.type].label}</Badge>
-            {snapshot?.aiPrompt && <Badge variant="outline" title={snapshot.aiPrompt}>Written by the Assistant</Badge>}
+            {initial.aiPrompt && <Badge variant="outline" title={initial.aiPrompt}>Written by the Assistant</Badge>}
             <Button variant="ghost" onClick={() => { setDraft((d) => ({ ...d, type: null })); setSaved([false, false, false, false, false]); setStep(0) }}>Change type</Button>
           </div>
         </div>
@@ -243,12 +236,59 @@ function Wizard({ channel }: { channel: Channel }) {
       <div className="mt-6 flex items-center justify-between border-t pt-4">
         <Button variant="outline" disabled={step === 0} onClick={() => goTo(step - 1)}><ArrowLeft /> Back</Button>
         {step < 4 ? (
-          <Button onClick={saveAndContinue}>Save and continue</Button>
+          <Button onClick={saveAndContinue} disabled={saving}>{saving ? 'Saving...' : 'Save and continue'}</Button>
         ) : (
           <p className="text-sm text-muted-foreground">Publish from the summary panel when you are ready.</p>
         )}
       </div>
     </>
+  )
+}
+
+/** Works out the starting state: a saved campaign (?edit=), an Assistant draft (?ai=1), a preset segment (?segment=), or a blank draft. */
+function WizardLoader({ channel }: { channel: Channel }) {
+  const search = useSearchParams()
+  const editId = search.get('edit')
+  const { segments } = useCampaignOptions()
+  const detail = useApiQuery<CampaignDetail>(editId ? `/api/admin/campaigns/${editId}` : null)
+  const back = <Button nativeButton={false} render={<Link href="/campaigns" />}>Open campaigns</Button>
+
+  const [fresh] = useState<Initial | null>(() => {
+    if (editId) return null
+    const snap = search.get('ai') ? draftStore.takePending(channel) : undefined
+    if (snap) return { draft: snap.draft, saved: snap.saved, step: snap.step, aiPrompt: snap.aiPrompt, campaignId: null }
+    const d = emptyDraft(channel)
+    const preset = search.get('segment')
+    if (preset && getSegment(preset, segments)) d.segment.segmentId = preset
+    return { draft: d, saved: [false, false, false, false, false], step: 0, campaignId: null }
+  })
+
+  if (fresh) return <Wizard key="new" channel={channel} initial={fresh} />
+  if (detail.loading || (!detail.data && !detail.error)) return <FormSkeleton />
+  if (detail.error || !detail.data) {
+    return <SectionCard><ErrorState title="Could not open this campaign" description={detail.error ?? undefined} onRetry={detail.reload} action={undefined} /></SectionCard>
+  }
+  const d = detail.data
+  if (d.campaign.channel !== channel) {
+    return <SectionCard><ErrorState title={`This is a ${channelMeta[d.campaign.channel].label} campaign`} description="Open it from the campaign list to edit it." action={back} /></SectionCard>
+  }
+  if (!d.editable) {
+    return (
+      <SectionCard>
+        <ErrorState
+          title={`A ${d.status.replace(/_/g, ' ')} campaign cannot be edited`}
+          description="Pause or cancel it first, or duplicate it to start a new draft."
+          action={<Button nativeButton={false} render={<Link href={`/campaigns/${d.campaign.id}`} />}>Open the report</Button>}
+        />
+      </SectionCard>
+    )
+  }
+  const stored = mergeDraft(emptyDraft(channel), d.draft)
+  return (
+    <Wizard
+      key={d.campaign.id} channel={channel}
+      initial={{ draft: stored, saved: d.saved, step: d.step, aiPrompt: d.aiPrompt ?? undefined, campaignId: d.campaign.id, rejection: d.campaign.rejectionReason }}
+    />
   )
 }
 
@@ -270,8 +310,10 @@ export default function CampaignWizardPage() {
     )
   }
   return (
-    <Suspense fallback={<div aria-busy="true" aria-label="Loading campaign form" className="space-y-4"><Skeleton className="h-8 w-64" /><Skeleton className="h-24 w-full" /><Skeleton className="h-80 w-full" /></div>}>
-      <Wizard key={channel} channel={channel} />
+    <Suspense fallback={<FormSkeleton />}>
+      <CampaignOptionsProvider>
+        <WizardLoader key={channel} channel={channel} />
+      </CampaignOptionsProvider>
     </Suspense>
   )
 }

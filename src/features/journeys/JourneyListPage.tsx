@@ -1,13 +1,14 @@
 "use client"
 
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { isWithinInterval, parseISO, startOfDay, endOfDay } from 'date-fns'
 import type { DateRange } from 'react-day-picker'
-import { BarChart3, Copy, FilePlus2, MoreVertical, Pause, Pencil, Play, Plus, Rocket, Search, Trash2, Undo2, Workflow } from 'lucide-react'
+import { Archive, BarChart3, Copy, FilePlus2, MoreVertical, Pause, Pencil, Play, Plus, Rocket, Search, Trash2, Undo2, Workflow } from 'lucide-react'
 import { toast } from 'sonner'
 import { EmptyState } from '@/components/app/empty-state'
+import { ErrorState } from '@/components/app/error-state'
 import { FilterBar } from '@/components/app/filter-bar'
 import { SectionCard } from '@/components/app/section-card'
 import { TableSkeleton } from '@/components/app/table-skeleton'
@@ -20,37 +21,39 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { fmtNum, fmtPct, fmtRs } from '@/lib/format'
+import { fmtNum, fmtRs } from '@/lib/format'
 import { AiDialog, TemplateDialog } from './CreateDialogs'
 import { entryTypeLabel, fmtDate, fmtDateTime, nextRunOf } from './format'
-import { deleteJourney, discardDraftChanges, duplicateJourney, toggleJourneyPause, useJourneyRecords } from './store'
-import type { JourneyRecord } from './types'
+import { journeyApi, useJourneyList } from './store'
+import type { JourneySummary } from './types'
 import { DateRangeFilter } from './ui-bits'
 
-type Tab = 'all' | 'active' | 'paused' | 'draft'
+type Tab = 'all' | 'active' | 'paused' | 'draft' | 'archived'
 
 export default function JourneyListPage() {
   const router = useRouter()
-  const all = useJourneyRecords()
-  const [ready, setReady] = useState(false)
-  useEffect(() => { setReady(true) }, [])
+  const list = useJourneyList()
+  const all = useMemo(() => list.data?.journeys ?? [], [list.data])
+  const [busy, setBusy] = useState<string>()
   const [tab, setTab] = useState<Tab>('all')
   const [q, setQ] = useState('')
   const [range, setRange] = useState<DateRange>()
   const [templateOpen, setTemplateOpen] = useState(false)
   const [aiOpen, setAiOpen] = useState(false)
-  const [toDelete, setToDelete] = useState<JourneyRecord>()
-  const [toDiscard, setToDiscard] = useState<JourneyRecord>()
+  const [toDelete, setToDelete] = useState<JourneySummary>()
+  const [toDiscard, setToDiscard] = useState<JourneySummary>()
+  const [toArchive, setToArchive] = useState<JourneySummary>()
 
   const counts = useMemo(() => ({
-    all: all.length,
+    all: all.filter((j) => j.status !== 'archived').length,
     active: all.filter((j) => j.status === 'active').length,
     paused: all.filter((j) => j.status === 'paused').length,
     draft: all.filter((j) => j.status === 'draft').length,
+    archived: all.filter((j) => j.status === 'archived').length,
   }), [all])
 
   const rows = useMemo(() => all.filter((j) => {
-    if (tab !== 'all' && j.status !== tab) return false
+    if (tab === 'all' ? j.status === 'archived' : j.status !== tab) return false
     if (q && !`${j.name} ${j.trigger} ${j.createdBy}`.toLowerCase().includes(q.toLowerCase())) return false
     if (range?.from) {
       const start = parseISO(j.start)
@@ -60,12 +63,24 @@ export default function JourneyListPage() {
     return true
   }), [all, tab, q, range])
 
-  const togglePause = (j: JourneyRecord) => {
-    toast.success(toggleJourneyPause(j.id) === 'paused' ? `"${j.name}" paused` : `"${j.name}" resumed`)
+  /** Runs one action, then refreshes the list. Failures are shown as they came from the server. */
+  const act = async (j: JourneySummary, run: () => Promise<{ ok: true; data?: unknown } | { ok: false; error: string }>, done: string) => {
+    setBusy(j.id)
+    const r = await run()
+    setBusy(undefined)
+    if (!r.ok) { toast.error(r.error); return false }
+    toast.success(done)
+    list.reload()
+    return true
   }
-  const duplicate = (j: JourneyRecord) => {
-    const copy = duplicateJourney(j.id)
-    if (copy) { toast.success('Journey duplicated as a draft'); router.push(`/journeys/${copy.id}/edit`) }
+  const togglePause = (j: JourneySummary) => act(j, () => (j.status === 'paused' ? journeyApi.resume(j.id) : journeyApi.pause(j.id)), j.status === 'paused' ? `"${j.name}" resumed` : `"${j.name}" paused`)
+  const duplicate = async (j: JourneySummary) => {
+    setBusy(j.id)
+    const r = await journeyApi.duplicate(j.id)
+    setBusy(undefined)
+    if (!r.ok) { toast.error(r.error); return }
+    toast.success('Journey duplicated as a draft')
+    router.push(`/journeys/${r.data.id}/edit`)
   }
 
   return (
@@ -99,12 +114,15 @@ export default function JourneyListPage() {
             <TabsTrigger value="active">Active <span className="tabular-nums">{counts.active}</span></TabsTrigger>
             <TabsTrigger value="paused">Paused <span className="tabular-nums">{counts.paused}</span></TabsTrigger>
             <TabsTrigger value="draft">Draft <span className="tabular-nums">{counts.draft}</span></TabsTrigger>
+            <TabsTrigger value="archived">Archived <span className="tabular-nums">{counts.archived}</span></TabsTrigger>
           </TabsList>
         </Tabs>
       </FilterBar>
 
       <SectionCard flush>
-        {!ready ? <TableSkeleton rows={4} columns={9} /> : (
+        {list.loading && !list.data ? <TableSkeleton rows={4} columns={9} />
+          : list.error && !list.data ? <ErrorState title="Could not load journeys" description={list.error} onRetry={list.reload} />
+          : (
         <Table stickyHeader maxHeightClassName="max-h-[calc(100vh-18rem)]">
           <TableHeader>
             <TableRow>
@@ -123,7 +141,7 @@ export default function JourneyListPage() {
           <TableBody>
             {rows.map((j) => {
               const next = nextRunOf(j)
-              const hasData = j.status !== 'draft'
+              const hasData = j.status !== 'draft' && j.entered > 0
               return (
                 <TableRow key={j.id}>
                   <TableCell className="whitespace-normal">
@@ -144,14 +162,14 @@ export default function JourneyListPage() {
                     <p className="text-xs text-muted-foreground">to {j.end ? fmtDate(j.end) : 'no end date'}</p>
                   </TableCell>
                   <TableCell>{j.createdBy}</TableCell>
-                  <TableCell className="text-right tabular-nums">{hasData ? fmtNum(j.entered) : '—'}</TableCell>
-                  <TableCell className="text-right tabular-nums">{hasData ? fmtNum(j.converted) : '—'}</TableCell>
-                  <TableCell className="text-right tabular-nums">{hasData ? fmtRs(j.revenue) : '—'}</TableCell>
-                  <TableCell className="text-right tabular-nums">{'–'}</TableCell>
-                  <TableCell className="text-right tabular-nums">{hasData ? fmtPct(j.converted, j.entered) : '—'}</TableCell>
+                  <TableCell className="text-right tabular-nums">{j.status !== 'draft' ? fmtNum(j.entered) : '—'}</TableCell>
+                  <TableCell className="text-right tabular-nums">{j.status !== 'draft' ? fmtNum(j.converted) : '—'}</TableCell>
+                  <TableCell className="text-right tabular-nums">{j.status !== 'draft' ? fmtRs(j.revenue) : '—'}</TableCell>
+                  <TableCell className="text-right tabular-nums">{hasData && j.ctr ? `${j.ctr}%` : '—'}</TableCell>
+                  <TableCell className="text-right tabular-nums">{hasData ? `${j.cvr}%` : '—'}</TableCell>
                   <TableCell>
                     <DropdownMenu>
-                      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`Actions for ${j.name}`} />}><MoreVertical className="size-4" aria-hidden /></DropdownMenuTrigger>
+                      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`Actions for ${j.name}`} disabled={busy === j.id} />}><MoreVertical className="size-4" aria-hidden /></DropdownMenuTrigger>
                       <DropdownMenuContent align="end" className="w-52">
                         {j.status !== 'draft' && <DropdownMenuItem render={<Link href={`/journeys/${j.id}`} />}><BarChart3 className="size-4" /> View report</DropdownMenuItem>}
                         <DropdownMenuItem render={<Link href={`/journeys/${j.id}/edit`} />}><Workflow className="size-4" /> Open builder</DropdownMenuItem>
@@ -162,14 +180,15 @@ export default function JourneyListPage() {
                             <DropdownMenuItem onClick={() => setToDiscard(j)}><Undo2 className="size-4" /> Discard unpublished changes</DropdownMenuItem>
                           </>
                         )}
-                        {j.status !== 'draft' && (
+                        {(j.status === 'active' || j.status === 'paused') && (
                           <DropdownMenuItem onClick={() => togglePause(j)}>
                             {j.status === 'paused' ? <><Play className="size-4" /> Resume</> : <><Pause className="size-4" /> Pause</>}
                           </DropdownMenuItem>
                         )}
                         <DropdownMenuItem onClick={() => duplicate(j)}><Copy className="size-4" /> Duplicate</DropdownMenuItem>
                         <DropdownMenuSeparator />
-                        <DropdownMenuItem variant="destructive" onClick={() => setToDelete(j)}><Trash2 className="size-4" /> Delete</DropdownMenuItem>
+                        {(j.status === 'active' || j.status === 'paused') && <DropdownMenuItem variant="destructive" onClick={() => setToArchive(j)}><Archive className="size-4" /> Archive</DropdownMenuItem>}
+                        {(j.status === 'draft' || j.status === 'archived') && <DropdownMenuItem variant="destructive" onClick={() => setToDelete(j)}><Trash2 className="size-4" /> Delete</DropdownMenuItem>}
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </TableCell>
@@ -179,7 +198,7 @@ export default function JourneyListPage() {
             {rows.length === 0 && (
               <TableRow className="hover:bg-transparent">
                 <TableCell colSpan={10}>
-                  {all.length === 0
+                  {counts.all + counts.archived === 0
                     ? <EmptyState icon={Workflow} title="No journeys yet" description="Start from one of the ready-made flow templates, or build your own." action={<Button onClick={() => setTemplateOpen(true)}><FilePlus2 className="size-4" /> Create from template</Button>} />
                     : <EmptyState icon={Workflow} title="No journeys match these filters" description="Nothing fits the current tab, search or date range." action={<Button variant="outline" onClick={() => { setTab('all'); setQ(''); setRange(undefined) }}>Clear filters</Button>} />}
                 </TableCell>
@@ -200,7 +219,21 @@ export default function JourneyListPage() {
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setToDiscard(undefined)}>Keep editing</Button>
-            <Button variant="destructive" onClick={() => { if (toDiscard) { discardDraftChanges(toDiscard.id); toast.success('Unpublished changes discarded') } setToDiscard(undefined) }}>Discard changes</Button>
+            <Button variant="destructive" onClick={() => { const j = toDiscard; setToDiscard(undefined); if (j) void act(j, () => journeyApi.discardDraft(j.id), 'Unpublished changes discarded') }}>Discard changes</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={!!toArchive} onOpenChange={(o) => !o && setToArchive(undefined)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Archive this journey?</DialogTitle>
+            <DialogDescription>
+              {`"${toArchive?.name}" stops for good: no new customers enter and the ${fmtNum(toArchive?.entered ?? 0)} who entered so far leave it right away. The reports are kept. Pause it instead if you may want it back.`}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setToArchive(undefined)}>Cancel</Button>
+            <Button variant="destructive" onClick={() => { const j = toArchive; setToArchive(undefined); if (j) void act(j, () => journeyApi.archive(j.id), 'Journey archived') }}>Archive journey</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -208,15 +241,11 @@ export default function JourneyListPage() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Delete this journey?</DialogTitle>
-            <DialogDescription>
-              {toDelete?.status === 'active'
-                ? `"${toDelete.name}" is live. Deleting it removes ${fmtNum(toDelete.entered)} customers' progress. Pause it instead if you only want to stop new entries.`
-                : `"${toDelete?.name}" will be deleted permanently.`}
-            </DialogDescription>
+            <DialogDescription>{`"${toDelete?.name}" will be deleted permanently. A journey that customers already went through cannot be deleted: it stays archived for the reports.`}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setToDelete(undefined)}>Cancel</Button>
-            <Button variant="destructive" onClick={() => { if (toDelete) { deleteJourney(toDelete.id); toast.success('Journey deleted') } setToDelete(undefined) }}>Delete journey</Button>
+            <Button variant="destructive" onClick={() => { const j = toDelete; setToDelete(undefined); if (j) void act(j, () => journeyApi.remove(j.id), 'Journey deleted') }}>Delete journey</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

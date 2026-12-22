@@ -1,35 +1,52 @@
-// Real rules behind the "Reach customers who..." shortcuts. Sizes and reach are computed from the customer base.
-import { attr, computeAudience, ev, ruleText } from '@/features/audience/rules'
+"use client"
+
+// Rules behind the "Ready-made audiences" shortcuts. Sizes and reach are counted by the server (previewAudience), never estimated here.
+import { useCallback, useEffect, useState } from 'react'
+import { attr, ruleText } from '@/features/audience/rules'
 import type { Rule } from '@/features/audience/rules'
-import { shortcuts, type Shortcut } from './data'
+import { previewAudience } from '@/features/audience/store'
+import type { Reach } from '@/features/audience/store'
 
-const within = (n: number) => ({ kind: 'within' as const, n })
-
-const RULES: Record<string, () => Rule[]> = {
-  r1: () => [attr('total_orders', '>=', '3')],
-  r2: () => [ev('didnt', 'Complete Order', within(60)), attr('total_orders', '>=', '1')],
-  r3: () => [attr('spend_rank', '<=', '10')],
-  r4: () => [ev('didnt', 'Complete Order', { kind: 'any' }, [{ prop: 'discount', op: '=', value: '0' }]), attr('total_orders', '>=', '2')],
-  r5: () => [ev('did', 'Complete Order', { kind: 'any' }, [{ prop: 'category', op: 'is', value: 'Shirts' }]), ev('didnt', 'Complete Order', { kind: 'any' }, [{ prop: 'category', op: 'is', value: 'Trousers' }])],
+export interface Shortcut {
+  id: string
+  title: string
+  description: string
+  rules: () => Rule[]
 }
 
-export interface LiveShortcut extends Shortcut {
-  liveRules: Rule[]
-  size: number
-  rules: string[]
-  reach: { whatsapp: number; sms: number; email: number; push: number }
-}
+export const SHORTCUTS: Shortcut[] = [
+  { id: 'r1', title: 'Ordered 3+ times', description: 'Loyal repeat buyers', rules: () => [attr('total_orders', '>=', '3')] },
+  { id: 'r2', title: 'Stopped ordering', description: 'No order in 60+ days', rules: () => [attr('total_orders', '>=', '1'), attr('days_since_order', '>', '60')] },
+  { id: 'r3', title: 'Spend the most', description: 'Top 10% by total spent', rules: () => [attr('spend_rank', '<=', '10')] },
+  { id: 'r4', title: 'High COD risk', description: 'Refused or returned 2 or more COD orders', rules: () => [attr('cod_bad', '>=', '2')] },
+]
 
-export function liveShortcuts(): LiveShortcut[] {
-  return shortcuts.map((s) => {
-    const liveRules = RULES[s.id]()
-    const a = computeAudience(liveRules)
-    return {
-      ...s,
-      liveRules,
-      size: a.total,
-      rules: liveRules.map((r, i) => (i > 0 ? `${r.join.toUpperCase()} ${ruleText(r)}` : ruleText(r))),
-      reach: { whatsapp: a.reach.whatsapp, sms: a.reach.sms, email: a.reach.email, push: a.reach.push },
-    }
+export type ShortcutState =
+  | { status: 'loading' }
+  | { status: 'error'; error: string }
+  | { status: 'ready'; size: number; reach: Reach; complete: boolean }
+
+export interface LiveShortcut extends Shortcut { liveRules: Rule[]; ruleLines: string[]; state: ShortcutState }
+
+/** Counts every shortcut on the server. `reload` counts again. */
+export function useLiveShortcuts(): { items: LiveShortcut[]; reload: () => void } {
+  const [states, setStates] = useState<Record<string, ShortcutState>>({})
+  const [tick, setTick] = useState(0)
+
+  useEffect(() => {
+    let live = true
+    void Promise.all(SHORTCUTS.map(async (s) => {
+      const r = await previewAudience(s.rules())
+      if (!live) return
+      setStates((cur) => ({ ...cur, [s.id]: r.ok ? { status: 'ready', size: r.data.size, reach: r.data.reach, complete: r.data.complete } : { status: 'error', error: r.error } }))
+    }))
+    return () => { live = false }
+  }, [tick])
+
+  const reload = useCallback(() => { setStates({}); setTick((t) => t + 1) }, [])
+  const items = SHORTCUTS.map((s) => {
+    const liveRules = s.rules()
+    return { ...s, liveRules, ruleLines: liveRules.map((r, i) => (i > 0 ? `${r.join.toUpperCase()} ${ruleText(r)}` : ruleText(r))), state: states[s.id] ?? { status: 'loading' as const } }
   })
+  return { items, reload }
 }

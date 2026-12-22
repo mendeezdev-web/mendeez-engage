@@ -11,11 +11,11 @@ import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { segments, templates } from '@/data/collections'
 import { fmtNum } from '@/lib/format'
 import { isBranching, outputsOf } from './graph'
+import { useEventOptions, useJourneyOptions } from './store'
 import { Field, FieldSelect } from './ui-bits'
-import { blockMeta, CHANNELS, EVENT_OPTIONS, TIME_UNITS } from './types'
+import { blockMeta, CHANNELS, TIME_UNITS } from './types'
 import type { Cfg, FlowNode, Issue } from './types'
 
 const MERGE_TAGS = ['{{name}}', '{{order_no}}', '{{product}}', '{{discount_code}}', '{{cart_link}}']
@@ -54,6 +54,8 @@ function DurationFields({ amount, unit, onAmount, onUnit }: { amount: number | s
 }
 
 function SendFields({ c, set }: { c: Cfg; set: (p: Cfg) => void }) {
+  const { data: opts, error: optsError, loading: optsLoading, reload } = useJourneyOptions()
+  const templates = opts?.templates ?? []
   const mode: string = c.contentMode ?? (c.templateId || c.templateName ? 'template' : 'custom')
   const channelTemplates = templates.filter((t) => t.channel === c.channel)
   const tpl = templates.find((t) => t.id === c.templateId)
@@ -72,13 +74,14 @@ function SendFields({ c, set }: { c: Cfg; set: (p: Cfg) => void }) {
       </Field>
       {mode === 'template' ? (
         <div className="space-y-3">
-          <Field label="Template" hint={c.templateName && !c.templateId ? `Linked template: ${c.templateName}` : 'Same template library as campaigns.'}>
+          <Field label="Template" hint={optsError ? undefined : c.templateName && !c.templateId ? `Placeholder template: ${c.templateName}. Pick a real one from the library.` : 'Same template library as campaigns.'}>
             <FieldSelect
-              value={c.templateId} placeholder={channelTemplates.length ? 'Pick a template' : 'No templates for this channel'}
+              value={c.templateId} placeholder={optsLoading && !opts ? 'Loading templates…' : channelTemplates.length ? 'Pick a template' : 'No templates for this channel'}
               onChange={(v) => { const t = templates.find((x) => x.id === v); set({ templateId: v, templateName: t?.name ?? '', body: t?.preview ?? c.body, subject: t?.subject ?? c.subject }) }}
-              options={channelTemplates.map((t) => ({ value: t.id, label: t.name }))}
+              options={channelTemplates.map((t) => ({ value: t.id, label: t.channel === 'whatsapp' && t.status !== 'approved' ? `${t.name} (${t.status ?? 'draft'})` : t.name }))}
             />
           </Field>
+          {optsError && <p role="alert" className="text-xs text-destructive">Could not load templates: {optsError} <Button variant="link" size="sm" className="h-auto p-0" onClick={reload}>Try again</Button></p>}
           {tpl && (
             <div className="rounded-md bg-muted p-3 text-xs">
               <div className="mb-1 flex items-center gap-2">
@@ -148,6 +151,9 @@ function SendFields({ c, set }: { c: Cfg; set: (p: Cfg) => void }) {
 }
 
 function Body({ node, c, set }: { node: FlowNode; c: Cfg; set: (p: Cfg) => void }) {
+  const { data: opts } = useJourneyOptions()
+  const segments = opts?.segments ?? []
+  const EVENT_OPTIONS = useEventOptions()
   switch (node.type) {
     case 'trigger':
       return (

@@ -3,19 +3,15 @@
 import { useState } from 'react'
 import { Plus, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Field } from '@/components/app/field'
 import { ATTRS, ATTR_OPS, DATE_KINDS, EVENT_DEFS, PROP_OPS, attrDef, eventDef, newAttrRule, ruleText } from './rules'
 import type { AttrRule, DateCond, EventRule, PropFilter, Rule } from './rules'
 import { opts } from './parts'
 import { SimpleSelect } from '@/components/app/simple-select'
 
-export type EditorSection = 'all' | 'date' | 'property' | 'occurred' | 'time'
-
-const hours = Array.from({ length: 25 }, (_, i) => ({ value: String(i), label: `${String(i).padStart(2, '0')}:00` }))
+export type EditorSection = 'all' | 'date' | 'property' | 'occurred'
 
 function validate(r: Rule): string | null {
   if (r.type === 'segment') return null
@@ -26,15 +22,12 @@ function validate(r: Rule): string | null {
       if (r.op === 'between' && (r.value2 === '' || Number.isNaN(Number(r.value2)))) return 'Enter both numbers for the range.'
     }
     if (def.type === 'days') {
-      if (['within', 'older', 'exactly'].includes(r.op) && !(Number(r.value) >= 0 && r.value !== '')) return 'Enter the number of days.'
-      if (['before', 'after'].includes(r.op) && !r.value) return 'Pick a date.'
-      if (r.op === 'between') { if (!r.value || !r.value2) return 'Pick both dates.'; if (r.value > r.value2) return 'The first date must be earlier than the second.' }
+      if (['within', 'older'].includes(r.op) && !(Number(r.value) >= 0 && r.value !== '')) return 'Enter the number of days.'
     }
     return null
   }
   const d = r.date
   if ((d.kind === 'exactly' || d.kind === 'within') && !(Number.isFinite(d.n) && d.n >= 0)) return 'Enter the number of days.'
-  if (d.kind === 'range' && !(d.from >= 0 && d.to >= 0)) return 'Enter both day counts.'
   if ((d.kind === 'before' || d.kind === 'after') && !d.date) return 'Pick a date.'
   if (d.kind === 'between') { if (!d.from || !d.to) return 'Pick both dates.'; if (d.from > d.to) return 'The start date must be before the end date.' }
   for (const p of r.props) if (p.value === '') return `Give property “${p.prop}” a value.`
@@ -100,7 +93,7 @@ function AttrEditor({ r, set }: { r: AttrRule; set: (r: AttrRule) => void }) {
       <div className="grid gap-4 sm:grid-cols-2">
         {def.type !== 'bool' && (
           <Field label="Condition">
-            <SimpleSelect value={r.op} onChange={(v) => set(def.type === 'days' && ['within', 'older', 'exactly'].includes(v) !== ['within', 'older', 'exactly'].includes(r.op) ? { ...r, op: v, value: ['within', 'older', 'exactly'].includes(v) ? '30' : '', value2: '' } : { ...r, op: v })} options={ATTR_OPS[def.type].map((o) => ({ value: o.op, label: o.label }))} />
+            <SimpleSelect value={r.op} onChange={(v) => set(def.type === 'days' && ['within', 'older'].includes(v) !== ['within', 'older'].includes(r.op) ? { ...r, op: v, value: ['within', 'older'].includes(v) ? '30' : '', value2: '' } : { ...r, op: v })} options={ATTR_OPS[def.type].map((o) => ({ value: o.op, label: o.label }))} />
           </Field>
         )}
         {def.type === 'enum' && (
@@ -115,17 +108,8 @@ function AttrEditor({ r, set }: { r: AttrRule; set: (r: AttrRule) => void }) {
             {r.op === 'between' && <Field label="To"><Input type="number" value={r.value2 ?? ''} onChange={(e) => set({ ...r, value2: e.target.value })} /></Field>}
           </>
         )}
-        {def.type === 'days' && ['within', 'older', 'exactly'].includes(r.op) && (
+        {def.type === 'days' && ['within', 'older'].includes(r.op) && (
           <Field label="Days"><Input type="number" min={0} value={r.value} onChange={(e) => set({ ...r, value: e.target.value })} /></Field>
-        )}
-        {def.type === 'days' && ['before', 'after'].includes(r.op) && (
-          <Field label="Date"><Input type="date" value={r.value} onChange={(e) => set({ ...r, value: e.target.value })} /></Field>
-        )}
-        {def.type === 'days' && r.op === 'between' && (
-          <>
-            <Field label="From date"><Input type="date" value={r.value} onChange={(e) => set({ ...r, value: e.target.value })} /></Field>
-            <Field label="To date"><Input type="date" value={r.value2 ?? ''} onChange={(e) => set({ ...r, value2: e.target.value })} /></Field>
-          </>
         )}
       </div>
     </>
@@ -155,17 +139,11 @@ function EventEditor({ r, set, show }: { r: EventRule; set: (r: EventRule) => vo
           <h3>Date</h3>
           <SimpleSelect aria-label="Date condition" value={dk} onChange={(v) => {
             const k = v as DateCond['kind']
-            setDate(k === 'any' ? { kind: 'any' } : k === 'exactly' ? { kind: 'exactly', n: 180 } : k === 'within' ? { kind: 'within', n: 30 } : k === 'range' ? { kind: 'range', from: 60, to: 120 } : k === 'before' ? { kind: 'before', date: '2026-11-01' } : k === 'after' ? { kind: 'after', date: '2026-11-01' } : { kind: 'between', from: '2026-11-01', to: '2026-11-30' })
+            setDate(k === 'any' ? { kind: 'any' } : k === 'exactly' ? { kind: 'exactly', n: 180 } : k === 'within' ? { kind: 'within', n: 30 } : k === 'before' ? { kind: 'before', date: '2026-11-01' } : k === 'after' ? { kind: 'after', date: '2026-11-01' } : { kind: 'between', from: '2026-11-01', to: '2026-11-30' })
           }} options={DATE_KINDS.map((d) => ({ value: d.kind, label: d.label }))} />
           <div className="grid gap-3 sm:grid-cols-2">
             {(r.date.kind === 'exactly' || r.date.kind === 'within') && (
               <Field label="Days"><Input type="number" min={0} value={Number.isFinite(r.date.n) ? r.date.n : ''} onChange={(e) => setDate({ kind: dk as 'exactly' | 'within', n: e.target.value === '' ? NaN : Number(e.target.value) })} /></Field>
-            )}
-            {r.date.kind === 'range' && (
-              <>
-                <Field label="From (days ago)"><Input type="number" min={0} value={r.date.from} onChange={(e) => setDate({ kind: 'range', from: Number(e.target.value), to: (r.date as { to: number }).to })} /></Field>
-                <Field label="To (days ago)"><Input type="number" min={0} value={r.date.to} onChange={(e) => setDate({ kind: 'range', from: (r.date as { from: number }).from, to: Number(e.target.value) })} /></Field>
-              </>
             )}
             {(r.date.kind === 'before' || r.date.kind === 'after') && (
               <Field label="Date"><Input type="date" value={r.date.date} onChange={(e) => setDate({ kind: dk as 'before' | 'after', date: e.target.value })} /></Field>
@@ -222,20 +200,6 @@ function EventEditor({ r, set, show }: { r: EventRule; set: (r: EventRule) => vo
         </div>
       )}
 
-      {show('time') && (
-        <div className="space-y-3 border-t pt-4 first:border-t-0 first:pt-0">
-          <div className="flex items-center gap-2">
-            <Checkbox checked={!!r.time} onCheckedChange={(c) => set({ ...r, time: c ? { from: 18, to: 23 } : undefined })} id="time-on" />
-            <Label htmlFor="time-on">Only count events at a time of day</Label>
-          </div>
-          {r.time && (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="From"><SimpleSelect value={String(r.time.from)} onChange={(v) => set({ ...r, time: { from: Number(v), to: r.time!.to } })} options={hours.slice(0, 24)} /></Field>
-              <Field label="To"><SimpleSelect value={String(r.time.to)} onChange={(v) => set({ ...r, time: { from: r.time!.from, to: Number(v) } })} options={hours} /></Field>
-            </div>
-          )}
-        </div>
-      )}
     </>
   )
 }

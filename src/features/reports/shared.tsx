@@ -1,6 +1,6 @@
 "use client"
 
-import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from 'react'
+import { Component, useState, type ErrorInfo, type ReactNode } from 'react'
 import type { DateRange } from 'react-day-picker'
 import { CalendarIcon, Download } from 'lucide-react'
 import { toast } from 'sonner'
@@ -17,6 +17,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { downloadCsv } from '@/lib/csv'
 import { SimpleSelect } from '@/components/app/simple-select'
 import { TODAY } from '@/lib/dates'
+import type { QueryState } from '@/lib/api-client'
 import { fmtDay } from './data'
 
 export function compact(n: number) {
@@ -51,7 +52,13 @@ export interface Range {
   days: number
   endAgo: number // days between today and the last day of the range
   label: string
+  /** Custom ranges carry exact calendar days (YYYY-MM-DD) so the server does not depend on the browser's clock. */
+  from?: string
+  to?: string
 }
+
+/** Query-string parameters for a report route. */
+export const rangeParams = (r: Range): Record<string, string | number> => (r.from && r.to ? { from: r.from, to: r.to } : { days: r.days, endAgo: r.endAgo })
 
 const presets: Option[] = [
   { value: '7d', label: 'Last 7 days' },
@@ -75,7 +82,8 @@ export function DateRangeFilter({ value, onChange }: { value: Range; onChange: (
       const days = Math.max(1, Math.round((r.to.getTime() - r.from.getTime()) / 86_400_000) + 1)
       const f = Date.UTC(r.from.getFullYear(), r.from.getMonth(), r.from.getDate())
       const t = Date.UTC(r.to.getFullYear(), r.to.getMonth(), r.to.getDate())
-      onChange({ key: 'custom', days: Math.min(days, 365), endAgo: Math.max(0, Math.round((TODAY - t) / 86_400_000)), label: `${fmtDay(f)} - ${fmtDay(t)}` })
+      const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+      onChange({ key: 'custom', days: Math.min(days, 366), endAgo: Math.max(0, Math.round((TODAY - t) / 86_400_000)), label: `${fmtDay(f)} - ${fmtDay(t)}`, from: iso(f), to: iso(t) })
       setOpen(false)
     }
   }
@@ -125,16 +133,6 @@ export function NoData({ title = 'No data yet', description = 'Results appear he
 }
 
 // ---------- Loading and error states ----------
-/** True after the first paint plus a short beat, so a report shows its skeleton once while its data is prepared. */
-export function useReportReady(ms = 300) {
-  const [ready, setReady] = useState(false)
-  useEffect(() => {
-    const t = setTimeout(() => setReady(true), ms)
-    return () => clearTimeout(t)
-  }, [ms])
-  return ready
-}
-
 /** Skeleton shaped like a report: a row of KPI tiles and `panels` chart panels. */
 export function ReportSkeleton({ kpis = 4, panels = 2, className = 'xl:grid-cols-2' }: { kpis?: number; panels?: number; className?: string }) {
   return (
@@ -164,6 +162,29 @@ export function ReportSkeleton({ kpis = 4, panels = 2, className = 'xl:grid-cols
       </div>
     </div>
   )
+}
+
+/**
+ * Shows a skeleton on the first load, an error state with "Try again" when the request failed, and otherwise the data.
+ * While a new range is loading, the previous result stays visible and dimmed.
+ */
+export function QueryView<T>({ query, skeleton, title, children }: { query: QueryState<T>; skeleton: ReactNode; title: string; children: (data: T) => ReactNode }) {
+  if (query.data === undefined) {
+    if (query.error) return <ErrorState title={`Could not load ${title}`} description={query.error} onRetry={query.reload} />
+    return <>{skeleton}</>
+  }
+  return (
+    <div aria-busy={query.loading} className={query.loading ? 'opacity-60 transition-opacity' : undefined}>
+      {query.error && <ErrorState className="py-4" title={`Could not refresh ${title}`} description={query.error} onRetry={query.reload} />}
+      {children(query.data)}
+    </div>
+  )
+}
+
+/** Shown when a read hit its row limit: the figures cover the most recent rows only. */
+export function TruncationNote({ show }: { show: boolean }) {
+  if (!show) return null
+  return <p role="status" className="mb-4 rounded-md border bg-muted px-3 py-2 text-sm text-muted-foreground">This range has more rows than one report reads. The figures cover the earliest part of the range: choose a shorter range for exact totals.</p>
 }
 
 interface BoundaryProps { title: string; description?: string; children: ReactNode }

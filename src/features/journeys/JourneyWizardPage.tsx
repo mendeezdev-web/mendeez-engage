@@ -3,9 +3,10 @@
 import { Suspense, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { Calendar, Check, FilePlus2, Info, MousePointerClick, Repeat } from 'lucide-react'
+import { Calendar, Check, FilePlus2, Info, Loader2, MousePointerClick, Repeat } from 'lucide-react'
 import { toast } from 'sonner'
 import { EmptyState } from '@/components/app/empty-state'
+import { ErrorState } from '@/components/app/error-state'
 import { Stepper } from '@/components/app/stepper'
 import { PageHeader } from '@/components/app/page-header'
 import { Badge } from '@/components/ui/badge'
@@ -17,13 +18,14 @@ import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { AiDialog, TemplateDialog } from './CreateDialogs'
-import { entryLine, fmtDate, fmtTime, reentryLine, TODAY_ISO } from './format'
+import { entryLine, fmtDate, fmtTime, reentryLine, todayIso } from './format'
 import { JourneyEditor } from './JourneyEditor'
 import { SegmentRules } from './SegmentRules'
-import { createJourney, getJourneyRecord, patchJourney, useJourneyRecord } from './store'
+import { journeyApi, useEventOptions, useJourneyOptions, useJourneyRecord } from './store'
 import { blankFlow } from './templates'
-import { defaultSettings, ENTRY_LABEL, EVENT_OPTIONS, TIME_UNITS, TIMEZONES } from './types'
-import type { EntryType, JourneySettings } from './types'
+import { UnsavedGuard } from './UnsavedGuard'
+import { defaultSettings, ENTRY_LABEL, TIME_UNITS, TIMEZONES } from './types'
+import type { EntryType, JourneyRecord, JourneySettings } from './types'
 import { Field, FieldSelect } from './ui-bits'
 import { cn } from '@/lib/utils'
 
@@ -45,7 +47,7 @@ function validate(step: number, s: JourneySettings): Errors {
     if (s.entryType === 'event' && !s.event) e.event = 'Choose the event that makes customers enter.'
     if (s.entryType === 'one-time') {
       if (!s.oneTimeDate) e.oneTimeDate = 'Pick the date customers enter.'
-      else if (s.oneTimeDate < TODAY_ISO) e.oneTimeDate = 'The date cannot be in the past.'
+      else if (s.oneTimeDate < todayIso()) e.oneTimeDate = 'The date cannot be in the past.'
       if (!s.oneTimeTime) e.oneTimeTime = 'Pick the time customers enter.'
     }
     if (s.entryType === 'periodic' && !s.periodicTime) e.periodicTime = 'Pick the time of day the journey runs.'
@@ -69,66 +71,75 @@ function validate(step: number, s: JourneySettings): Errors {
   return e
 }
 
-function triggerLabel(s: JourneySettings): string {
-  if (s.entryType === 'event') return `Customer does: ${s.event}`
-  if (s.entryType === 'one-time') return `Segment enters on ${fmtDate(s.oneTimeDate)} at ${fmtTime(s.oneTimeTime)}`
-  return `Segment enters ${s.periodicFreq} at ${fmtTime(s.periodicTime)}`
-}
-
+/** Loads the draft named in ?draft=, then hands it to the wizard. Loading, error and not-found are handled here. */
 function Wizard() {
-  const router = useRouter()
   const params = useSearchParams()
   const draftParam = params.get('draft')
-  const existing = draftParam ? getJourneyRecord(draftParam) : undefined
+  const q = useJourneyRecord(draftParam ?? undefined)
+  useJourneyOptions() // segments / templates / events for the steps and the builder
+  if (!draftParam) return <WizardBody />
+  if (!q.data) {
+    return (
+      <div>
+        <PageHeader title="Create journey" />
+        {q.loading ? <Skeleton className="h-96 w-full" /> : (
+          <Card>
+            {q.error && !/not found/i.test(q.error)
+              ? <ErrorState title="Could not load this draft" description={q.error} onRetry={q.reload} />
+              : <EmptyState title="Draft not found" description="It may have been deleted, or the link is wrong." action={<Button nativeButton={false} render={<Link href="/journeys" />}>Back to journeys</Button>} />}
+          </Card>
+        )}
+      </div>
+    )
+  }
+  return <WizardBody key={q.data.id} existing={q.data} />
+}
 
+function WizardBody({ existing }: { existing?: JourneyRecord }) {
+  const router = useRouter()
+  const params = useSearchParams()
   const [journeyId, setJourneyId] = useState<string | undefined>(existing?.id)
   const stepParam = Number(params.get('step'))
   const [step, setStep] = useState<number>(() =>
     stepParam >= 1 && stepParam <= 6 && existing ? stepParam : existing ? Math.min(Math.max(existing.wizardStep + 1, 1), 6) : 0)
   const [name, setName] = useState(existing?.name ?? '')
   const [type, setType] = useState<EntryType>(existing?.type ?? 'event')
-  const [settings, setSettings] = useState<JourneySettings>(existing?.settings ?? defaultSettings('event'))
+  const [settings, setSettings] = useState<JourneySettings>(() => existing?.settings ?? defaultSettings('event'))
   const [errors, setErrors] = useState<Errors>({})
   const [templateOpen, setTemplateOpen] = useState(false)
   const [aiOpen, setAiOpen] = useState(false)
-  const rec = useJourneyRecord(journeyId)
-  const saved = rec?.wizardStep ?? 0
+  const [saved, setSaved] = useState(existing?.wizardStep ?? 0)
+  const [busy, setBusy] = useState(false)
+  const [dirty, setDirty] = useState(false)
+  const builder = useJourneyRecord(step === 6 ? journeyId : undefined) // re-read when the builder opens: step 1 may have changed the trigger block
+  const EVENT_OPTIONS = useEventOptions()
 
-  const patch = (p: Partial<JourneySettings>) => { setSettings((s) => ({ ...s, ...p })); setErrors({}) }
+  const patch = (p: Partial<JourneySettings>) => { setSettings((s) => ({ ...s, ...p })); setErrors({}); setDirty(true) }
 
-  if (draftParam && !existing && !journeyId) {
-    return (
-      <div>
-        <PageHeader title="Create journey" />
-        <Card><EmptyState title="Draft not found" description="It may have been deleted, or the link is wrong." action={<Button nativeButton={false} render={<Link href="/journeys" />}>Back to journeys</Button>} /></Card>
-      </div>
-    )
-  }
-
-  const startJourney = () => {
+  const startJourney = async () => {
     if (!name.trim()) { setErrors({ name: 'Give the journey a name.' }); return }
     const s = defaultSettings(type)
-    const created = createJourney({ name: name.trim(), type, settings: s, flow: blankFlow(type, s.event), trigger: triggerLabel(s), wizardStep: 0 })
-    setSettings(s)
-    setJourneyId(created.id)
-    router.replace(`/journeys/new?draft=${created.id}`)
+    setBusy(true)
+    const r = await journeyApi.create({ name: name.trim(), entryType: type, settings: s, graph: blankFlow(type, s.event), wizardStep: 0 })
+    setBusy(false)
+    if (!r.ok) { toast.error(r.error); return }
+    setSettings(r.data.settings)
+    setJourneyId(r.data.id)
+    router.replace(`/journeys/new?draft=${r.data.id}`)
     toast.success('Journey draft created')
     setStep(1)
   }
 
-  const saveStep = (n: number, goNext = true) => {
+  const saveStep = async (n: number, goNext = true) => {
     const errs = validate(n, settings)
     if (Object.keys(errs).length) { setErrors(errs); toast.error('Fix the highlighted fields to continue.'); return }
     if (!journeyId) return
-    const current = getJourneyRecord(journeyId)!
-    let flow = current.flow
-    if (n === 1 && settings.entryType === 'event') {
-      flow = { ...flow, nodes: flow.nodes.map((nd) => (nd.type === 'trigger' && nd.config.kind === 'event' ? { ...nd, config: { ...nd.config, event: settings.event } } : nd)) }
-    }
-    patchJourney(journeyId, {
-      name: name.trim() || current.name, type: settings.entryType, settings, flow, trigger: triggerLabel(settings),
-      start: settings.startDate, end: settings.endDate || undefined, wizardStep: Math.max(current.wizardStep, n),
-    })
+    setBusy(true)
+    const r = await journeyApi.update(journeyId, { name: name.trim() || undefined, settings: { ...settings, entryType: settings.entryType }, wizardStep: n })
+    setBusy(false)
+    if (!r.ok) { toast.error(r.error); return }
+    setSaved((x) => Math.max(x, n))
+    setDirty(false)
     toast.success(`Step ${n} saved: ${STEPS[n - 1]}`)
     setErrors({})
     if (goNext) setStep(n + 1)
@@ -170,7 +181,7 @@ function Wizard() {
           <Field label="Journey name" error={errors.name}>
             <Input value={name} onChange={(e) => { setName(e.target.value); setErrors({}) }} placeholder="e.g. Abandoned cart recovery" />
           </Field>
-          <Button onClick={startJourney}>Continue</Button>
+          <Button onClick={startJourney} disabled={busy}>{busy ? 'Creating…' : 'Continue'}</Button>
         </div>
         <TemplateDialog open={templateOpen} onOpenChange={setTemplateOpen} />
         <AiDialog open={aiOpen} onOpenChange={setAiOpen} />
@@ -185,10 +196,11 @@ function Wizard() {
 
   const footer = (n: number) => (
     <CardFooter className="justify-between">
-      <Button variant="outline" onClick={() => { setErrors({}); setStep(n - 1 || 0) }} disabled={n === 1}>Back</Button>
-      <div className="flex gap-2">
-        <Button variant="outline" onClick={() => { saveStep(n, false) }}>Save step</Button>
-        <Button onClick={() => saveStep(n)}>Save and continue</Button>
+      <Button variant="outline" onClick={() => { setErrors({}); setStep(n - 1 || 0) }} disabled={n === 1 || busy}>Back</Button>
+      <div className="flex items-center gap-2">
+        {busy && <Loader2 className="size-4 animate-spin text-muted-foreground" aria-label="Saving" />}
+        <Button variant="outline" disabled={busy} onClick={() => { void saveStep(n, false) }}>Save step</Button>
+        <Button disabled={busy} onClick={() => { void saveStep(n) }}>Save and continue</Button>
       </div>
     </CardFooter>
   )
@@ -204,6 +216,7 @@ function Wizard() {
 
   return (
     <div>
+      <UnsavedGuard dirty={dirty} />
       <PageHeader
         title={name || 'Create journey'}
         description="Each step is saved before the next one opens."
@@ -220,7 +233,7 @@ function Wizard() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-5">
-            <Field label="Journey name"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
+            <Field label="Journey name"><Input value={name} onChange={(e) => { setName(e.target.value); setDirty(true) }} /></Field>
             {settings.entryType === 'event' && (
               <Field label="Event" error={errors.event}>
                 <FieldSelect value={settings.event} onChange={(v) => patch({ event: v })} options={EVENT_OPTIONS} placeholder="Choose an event" />
@@ -228,7 +241,7 @@ function Wizard() {
             )}
             {settings.entryType === 'one-time' && (
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Date" error={errors.oneTimeDate}><Input type="date" min={TODAY_ISO} value={settings.oneTimeDate} onChange={(e) => patch({ oneTimeDate: e.target.value })} /></Field>
+                <Field label="Date" error={errors.oneTimeDate}><Input type="date" min={todayIso()} value={settings.oneTimeDate} onChange={(e) => patch({ oneTimeDate: e.target.value })} /></Field>
                 <Field label="Time" error={errors.oneTimeTime}><Input type="time" value={settings.oneTimeTime} onChange={(e) => patch({ oneTimeTime: e.target.value })} /></Field>
               </div>
             )}
@@ -367,9 +380,9 @@ function Wizard() {
       )}
 
       {step === 6 && journeyId && (
-        !rec ? <Skeleton className="h-96 w-full" /> : (
+        !builder.data ? (builder.error ? <ErrorState title="Could not load the builder" description={builder.error} onRetry={builder.reload} /> : <Skeleton className="h-96 w-full" />) : (
           <div className="space-y-4">
-            <JourneyEditor journeyId={journeyId} heightClass="h-[640px]" onPublished={() => router.push(`/journeys/${journeyId}`)} />
+            <JourneyEditor rec={builder.data} onReload={builder.reload} heightClass="h-[640px]" onPublished={() => router.push(`/journeys/${journeyId}`)} />
             <div className="flex justify-between">
               <Button variant="outline" onClick={() => setStep(5)}>Back</Button>
               <Button variant="outline" nativeButton={false} render={<Link href="/journeys" />}>Done, back to journeys</Button>

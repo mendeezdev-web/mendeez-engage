@@ -6,14 +6,17 @@ import { BarChart3, Settings2 } from 'lucide-react'
 import { PageHeader } from '@/components/app/page-header'
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState } from '@/components/app/empty-state'
+import { ErrorState } from '@/components/app/error-state'
 import { SectionCard } from '@/components/app/section-card'
 import { JourneyEditor } from './JourneyEditor'
-import { useJourneyRecord } from './store'
+import { useJourneyOptions, useJourneyRecord } from './store'
 
 export default function JourneyBuilderPage() {
   const { id } = useParams<{ id: string }>()
-  const rec = useJourneyRecord(id)
+  const { data: rec, error, loading, reload } = useJourneyRecord(id)
+  useJourneyOptions() // loads the template library so WhatsApp approval can be checked in the editor
   const router = useRouter()
 
   if (!rec) {
@@ -21,7 +24,9 @@ export default function JourneyBuilderPage() {
       <div>
         <PageHeader title="Journey builder" />
         <SectionCard>
-          <EmptyState title="Journey not found" description="It may have been deleted, or the link is wrong." action={<Button nativeButton={false} render={<Link href="/journeys" />}>Back to journeys</Button>} />
+          {loading ? <Skeleton className="h-96 w-full" />
+            : error && !/not found/i.test(error) ? <ErrorState title="Could not load this journey" description={error} onRetry={reload} />
+            : <EmptyState title="Journey not found" description="It may have been deleted, or the link is wrong." action={<Button nativeButton={false} render={<Link href="/journeys" />}>Back to journeys</Button>} />}
         </SectionCard>
       </div>
     )
@@ -48,7 +53,7 @@ export default function JourneyBuilderPage() {
           </>
         }
       />
-      <JourneyEditor key={rec.id} journeyId={rec.id} heightClass="h-[calc(100vh-21rem)] min-h-[560px]" onPublished={() => router.push(`/journeys/${rec.id}`)} />
+      <JourneyEditor key={rec.id} rec={rec} onReload={reload} heightClass="h-[calc(100vh-21rem)] min-h-[560px]" onPublished={() => router.push(`/journeys/${rec.id}`)} />
     </div>
   )
 }

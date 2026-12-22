@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ReactFlowProvider } from '@xyflow/react'
 import {
-  AlertTriangle, CheckCircle2, ClipboardPaste, Copy, GitFork, Pause, Play, Redo2, Undo2,
+  AlertTriangle, CheckCircle2, ClipboardPaste, Copy, GitFork, Loader2, Pause, Play, Redo2, Undo2,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -16,48 +16,59 @@ import { CodOmsTable } from './CodOms'
 import { BlockSettings } from './BlockSettings'
 import { DRAG_MIME, FlowCanvas } from './FlowCanvas'
 import {
-  appendAfter, computeCounts, copyBlock, copyBranch, deleteNode, insertOnEdge, isBranching, outputsOf, pasteClip, setConfig, validateGraph,
+  appendAfter, copyBlock, copyBranch, deleteNode, insertOnEdge, isBranching, mergeCounts, outputsOf, pasteClip, setConfig, validateGraph,
 } from './graph'
-import { publishJourney, saveJourneyFlow, toggleJourneyPause, useJourneyRecord } from './store'
+import { journeyApi, useJourneyReport } from './store'
+import { UnsavedGuard } from './UnsavedGuard'
 import { BLOCKS } from './types'
-import type { BlockType, Cfg, FlowGraph } from './types'
+import type { BlockType, Cfg, FlowGraph, Issue, JourneyRecord } from './types'
 import type { Clip } from './graph'
 import { cn } from '@/lib/utils'
 
 interface Hist { past: FlowGraph[]; present: FlowGraph; future: FlowGraph[]; key: string }
 
-function EditorInner({ journeyId, heightClass, onPublished }: { journeyId: string; heightClass: string; onPublished?: () => void }) {
-  const rec = useJourneyRecord(journeyId)!
+type SaveState = { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved' } | { kind: 'error'; message: string }
+
+function EditorInner({ rec, onReload, heightClass, onPublished }: { rec: JourneyRecord; onReload: () => void; heightClass: string; onPublished?: () => void }) {
   const [hist, setHist] = useState<Hist>(() => ({ past: [], present: rec.draftFlow ?? rec.flow, future: [], key: '' }))
   const [savedGraph, setSavedGraph] = useState<FlowGraph>(hist.present)
   const [selectedId, setSelectedId] = useState<string>()
   const [clip, setClip] = useState<Clip>()
   const [dragging, setDragging] = useState(false)
   const [dialog, setDialog] = useState<'check' | 'publish' | 'oms' | null>(null)
+  const [save, setSave] = useState<SaveState>({ kind: 'idle' })
+  const [publishing, setPublishing] = useState(false)
+  const [serverIssues, setServerIssues] = useState<Issue[]>([])
   const graph = hist.present
 
   const commit = useCallback((next: FlowGraph, key = '') => {
+    setServerIssues([])
+    setSave((s) => (s.kind === 'idle' ? s : { kind: 'idle' }))
     setHist((h) => (key && h.key === key ? { ...h, present: next } : { past: [...h.past.slice(-49), h.present], present: next, future: [], key }))
   }, [])
   const undo = useCallback(() => setHist((h) => (h.past.length ? { past: h.past.slice(0, -1), present: h.past[h.past.length - 1], future: [h.present, ...h.future], key: '' } : h)), [])
   const redo = useCallback(() => setHist((h) => (h.future.length ? { past: [...h.past, h.present], present: h.future[0], future: h.future.slice(1), key: '' } : h)), [])
 
   const selected = graph.nodes.find((n) => n.id === selectedId)
-  const issues = useMemo(() => validateGraph(graph), [graph])
+  const localIssues = useMemo(() => validateGraph(graph), [graph])
+  // what the server refused at publish time replaces the local list until the next edit
+  const issues = serverIssues.length ? serverIssues : localIssues
   const errors = issues.filter((i) => i.severity === 'error')
   const warnings = issues.filter((i) => i.severity === 'warning')
   const dirty = graph !== savedGraph
   const isLive = rec.status !== 'draft'
+  const readOnly = rec.status === 'archived'
 
+  const report = useJourneyReport(isLive ? rec.id : undefined)
   const liveIds = useMemo(() => new Set(rec.flow.nodes.map((n) => n.id)), [rec.flow])
   const counts = useMemo(() => {
-    if (!isLive) return undefined
-    const all = computeCounts(graph)
-    return Object.fromEntries(Object.entries(all).filter(([id]) => liveIds.has(id)))
-  }, [isLive, graph, liveIds])
+    if (!isLive || !report.data) return undefined
+    return Object.fromEntries(Object.entries(mergeCounts(graph, report.data.nodes)).filter(([id]) => liveIds.has(id)))
+  }, [isLive, graph, liveIds, report.data])
 
   /* ----- graph operations ----- */
   const run = (res: { graph: FlowGraph; id: string } | { error: string }) => {
+    if (readOnly) return
     if ('error' in res) { toast.error(res.error); return }
     commit(res.graph)
     setSelectedId(res.id)
@@ -78,7 +89,7 @@ function EditorInner({ journeyId, heightClass, onPublished }: { journeyId: strin
   }
 
   const doDelete = () => {
-    if (!selected || selected.type === 'trigger') return
+    if (readOnly || !selected || selected.type === 'trigger') return
     const next = deleteNode(graph, selected.id)
     const removed = graph.nodes.length - next.nodes.length
     commit(next)
@@ -105,7 +116,7 @@ function EditorInner({ journeyId, heightClass, onPublished }: { journeyId: strin
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null
-      if (dialog !== null) return
+      if (dialog !== null || readOnly) return
       if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable || el.closest('[role=dialog],[role=listbox],[role=menu],button'))) return
       const mod = e.ctrlKey || e.metaKey
       if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo() }
@@ -117,30 +128,70 @@ function EditorInner({ journeyId, heightClass, onPublished }: { journeyId: strin
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, graph, undo, redo, dialog])
 
-  /* ----- saving ----- */
-  const save = () => {
-    saveJourneyFlow(rec.id, graph)
+  /* ----- saving: explicit Save draft; status is always visible ----- */
+  const saveDraft = async (): Promise<boolean> => {
+    setSave({ kind: 'saving' })
+    const r = await journeyApi.saveGraph(rec.id, graph)
+    if (!r.ok) { setSave({ kind: 'error', message: r.error }); return false }
     setSavedGraph(graph)
-    toast.success(isLive ? 'Saved as draft. Changes go live only when you publish.' : 'Draft saved')
+    setSave({ kind: 'saved' })
+    onReload()
+    return true
   }
-  const confirmPublish = () => {
-    publishJourney(rec.id, graph)
+  const onSaveClick = async () => {
+    if (await saveDraft()) toast.success(isLive ? 'Saved as draft. Changes go live only when you publish.' : 'Draft saved')
+    else toast.error('Could not save the draft.')
+  }
+  const confirmPublish = async () => {
+    setPublishing(true)
+    setServerIssues([])
+    if (dirty && !(await saveDraft())) { setPublishing(false); return }
+    const r = await journeyApi.publish(rec.id)
+    setPublishing(false)
+    if (!r.ok) {
+      toast.error(r.error)
+      if (r.status === 422) {
+        // the publish route answers 422 with { details: issues[] }; the api client keeps only the message, so ask the validator for the list
+        const v = await journeyApi.validate(rec.id)
+        if (v.ok) setServerIssues(v.data.issues)
+      }
+      return
+    }
     setSavedGraph(graph)
     setDialog(null)
+    onReload()
     toast.success(isLive ? 'Changes published. Customers already inside keep their place.' : 'Journey published and live')
     onPublished?.()
   }
-  const togglePause = () => {
-    toast.success(toggleJourneyPause(rec.id) === 'paused' ? 'Journey paused. No new customers enter; those inside wait.' : 'Journey resumed')
+  const togglePause = async () => {
+    const wasPaused = rec.status === 'paused'
+    const r = await (wasPaused ? journeyApi.resume(rec.id) : journeyApi.pause(rec.id))
+    if (!r.ok) { toast.error(r.error); return }
+    onReload()
+    toast.success(wasPaused ? 'Journey resumed' : 'Journey paused. No new customers enter; those inside wait.')
   }
+
+  const saveBadge = save.kind === 'saving'
+    ? <span role="status" className="flex items-center gap-1 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" aria-hidden /> Saving…</span>
+    : save.kind === 'error'
+      ? <span role="alert" className="text-xs text-destructive">Save failed: {save.message}</span>
+      : dirty
+        ? <span className="text-xs text-muted-foreground">Unsaved edits</span>
+        : <span role="status" className="text-xs text-muted-foreground">{save.kind === 'saved' ? 'Saved' : 'All changes saved'}</span>
 
   const stateBadge = rec.status === 'draft'
     ? <Badge variant="outline">Draft</Badge>
-    : rec.status === 'paused' ? <Badge variant="outline">Paused</Badge> : <Badge>Live</Badge>
+    : rec.status === 'paused' ? <Badge variant="outline">Paused</Badge> : rec.status === 'archived' ? <Badge variant="outline">Archived</Badge> : <Badge>Live</Badge>
 
   return (
     <div className="space-y-3">
-      {isLive && (
+      <UnsavedGuard dirty={dirty} />
+      {readOnly && (
+        <Alert>
+          <AlertDescription>This journey is archived, so it can be viewed but not edited. Duplicate it from the journeys list to start a new version.</AlertDescription>
+        </Alert>
+      )}
+      {isLive && !readOnly && (
         <Alert>
           <AlertDescription>
             You are editing a live journey. Changes are saved as a draft and only take effect when you publish. Customers already inside are not affected and keep their place.
@@ -151,10 +202,10 @@ function EditorInner({ journeyId, heightClass, onPublished }: { journeyId: strin
         {stateBadge}
         {(rec.unpublishedChanges || (isLive && dirty)) && <Badge variant="secondary">Unpublished changes</Badge>}
         {rec.aiPrompt && <Badge variant="secondary" title={rec.aiPrompt}>Assistant draft</Badge>}
-        {dirty && <span className="text-xs text-muted-foreground">Unsaved edits</span>}
+        {saveBadge}
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
-          <Button variant="outline" size="icon" aria-label="Undo" disabled={!hist.past.length} onClick={undo}><Undo2 className="size-4" /></Button>
-          <Button variant="outline" size="icon" aria-label="Redo" disabled={!hist.future.length} onClick={redo}><Redo2 className="size-4" /></Button>
+          <Button variant="outline" size="icon" aria-label="Undo" disabled={readOnly || !hist.past.length} onClick={undo}><Undo2 className="size-4" /></Button>
+          <Button variant="outline" size="icon" aria-label="Redo" disabled={readOnly || !hist.future.length} onClick={redo}><Redo2 className="size-4" /></Button>
           <Separator orientation="vertical" className="mx-1 h-5" />
           <Button variant="outline" disabled={!selected || selected.type === 'trigger'} onClick={() => doCopy('block')}><Copy className="size-4" /> Copy block</Button>
           <Button variant="outline" disabled={!selected || !isBranching(selected)} onClick={() => doCopy('branch')}><GitFork className="size-4" /> Copy branch</Button>
@@ -165,9 +216,9 @@ function EditorInner({ journeyId, heightClass, onPublished }: { journeyId: strin
             {errors.length ? <AlertTriangle className="size-4 text-destructive" /> : <CheckCircle2 className="size-4" />}
             Check{errors.length ? <> (<span className="tabular-nums">{errors.length}</span>)</> : ''}
           </Button>
-          {isLive && <Button variant="outline" onClick={togglePause}>{rec.status === 'paused' ? <><Play className="size-4" /> Resume</> : <><Pause className="size-4" /> Pause</>}</Button>}
-          <Button variant="outline" onClick={save}>Save draft</Button>
-          <Button onClick={() => setDialog('publish')}>{isLive ? 'Publish changes' : 'Publish'}</Button>
+          {isLive && !readOnly && <Button variant="outline" onClick={togglePause}>{rec.status === 'paused' ? <><Play className="size-4" /> Resume</> : <><Pause className="size-4" /> Pause</>}</Button>}
+          <Button variant="outline" disabled={readOnly || save.kind === 'saving' || !dirty} onClick={onSaveClick}>Save draft</Button>
+          <Button disabled={readOnly || (isLive && !dirty && !rec.unpublishedChanges)} onClick={() => setDialog('publish')}>{isLive ? 'Publish changes' : 'Publish'}</Button>
         </div>
       </div>
 
@@ -176,7 +227,7 @@ function EditorInner({ journeyId, heightClass, onPublished }: { journeyId: strin
           <p className="px-1 text-xs font-medium text-muted-foreground">Blocks</p>
           <p className="px-1 pb-1 text-xs text-muted-foreground">Drag onto a + between blocks, or click to add after the selected block.</p>
           {BLOCKS.map((b) => {
-            const disabled = b.type === 'trigger'
+            const disabled = b.type === 'trigger' || readOnly
             return (
               <div
                 key={b.type}
@@ -203,6 +254,7 @@ function EditorInner({ journeyId, heightClass, onPublished }: { journeyId: strin
           <FlowCanvas
             className="h-full w-full"
             graph={graph}
+            readOnly={readOnly}
             selectedId={selectedId}
             onSelect={setSelectedId}
             dragging={dragging}
@@ -220,6 +272,7 @@ function EditorInner({ journeyId, heightClass, onPublished }: { journeyId: strin
           {selected ? (
             <BlockSettings
               node={selected}
+              readOnly={readOnly}
               issues={issues.filter((i) => i.nodeId === selected.id)}
               onChange={(patch: Cfg) => commit(setConfig(graph, selected.id, patch), `cfg:${selected.id}`)}
               onClose={() => setSelectedId(undefined)}
@@ -248,7 +301,7 @@ function EditorInner({ journeyId, heightClass, onPublished }: { journeyId: strin
         </aside>
       </div>
 
-      <Dialog open={dialog === 'check' || dialog === 'publish'} onOpenChange={(o) => !o && setDialog(null)}>
+      <Dialog open={dialog === 'check' || dialog === 'publish'} onOpenChange={(o) => !o && !publishing && setDialog(null)}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>{dialog === 'publish' ? (isLive ? 'Publish changes' : 'Publish journey') : 'Check before publishing'}</DialogTitle>
@@ -274,7 +327,7 @@ function EditorInner({ journeyId, heightClass, onPublished }: { journeyId: strin
           )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setDialog(null)}>{dialog === 'publish' ? 'Cancel' : 'Close'}</Button>
-            {dialog === 'publish' && <Button disabled={errors.length > 0} onClick={confirmPublish}>{isLive ? 'Publish changes' : 'Publish'}</Button>}
+            {dialog === 'publish' && <Button disabled={errors.length > 0 || publishing} onClick={confirmPublish}>{publishing ? <><Loader2 className="size-4 animate-spin" aria-hidden /> Publishing…</> : isLive ? 'Publish changes' : 'Publish'}</Button>}
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -292,10 +345,10 @@ function EditorInner({ journeyId, heightClass, onPublished }: { journeyId: strin
   )
 }
 
-export function JourneyEditor({ journeyId, heightClass = 'h-[calc(100vh-17rem)] min-h-[560px]', onPublished }: { journeyId: string; heightClass?: string; onPublished?: () => void }) {
+export function JourneyEditor({ rec, onReload, heightClass = 'h-[calc(100vh-17rem)] min-h-[560px]', onPublished }: { rec: JourneyRecord; onReload: () => void; heightClass?: string; onPublished?: () => void }) {
   return (
     <ReactFlowProvider>
-      <EditorInner journeyId={journeyId} heightClass={heightClass} onPublished={onPublished} />
+      <EditorInner rec={rec} onReload={onReload} heightClass={heightClass} onPublished={onPublished} />
     </ReactFlowProvider>
   )
 }

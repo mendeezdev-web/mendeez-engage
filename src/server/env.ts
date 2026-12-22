@@ -44,6 +44,12 @@ const schema = z.object({
   ALERT_EMAIL: str(),
   CHATBOT_FORWARD_URL: z.string().optional(),
   CHATBOT_FORWARD_SECRET: z.string().optional(),
+  META_SOCIAL_VERIFY_TOKEN: z.string().optional(),
+  META_PAGE_ID: z.string().optional(),
+  META_PAGE_ACCESS_TOKEN: z.string().optional(),
+  META_APP_SECRET: z.string().optional(),
+  IG_BUSINESS_ACCOUNT_ID: z.string().optional(),
+  LIVECHAT_ENABLED: z.string().optional(),
   CRON_SECRET: str(),
   PROVIDER_RATES: str(),
 })

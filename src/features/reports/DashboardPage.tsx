@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import Link from 'next/link'
 import { CalendarClock, Mail } from 'lucide-react'
 import { toast } from 'sonner'
@@ -19,11 +19,11 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { journeys } from '@/data/collections'
+import { useApiQuery, withQuery } from '@/lib/api-client'
 import { fmtNum, fmtPct, fmtRs } from '@/lib/format'
-import { audienceGrowth, campaignsInRange, channelStats, codStats, hasValues, lifecycleCounts, optStats, revenueSeries } from './data'
+import { cumulative, hasValues, toPoints, type DashboardData } from './data'
 import { isEmail } from '@/features/audience/lib'
-import { ChartCard, ChartLabel, DateRangeFilter, defaultRange, ExportButton, NoData, pct, ReportBoundary, ReportSkeleton, rsCompact, toRows, useReportReady, type Range } from './shared'
+import { ChartCard, ChartLabel, DateRangeFilter, defaultRange, ExportButton, NoData, pct, QueryView, rangeParams, ReportBoundary, ReportSkeleton, rsCompact, toRows, TruncationNote, type Range } from './shared'
 import { SimpleSelect } from '@/components/app/simple-select'
 import { downloadCsv } from '@/lib/csv'
 import { channelMeta } from '@/components/app/channel'
@@ -43,35 +43,14 @@ export default function DashboardPage() {
 
 function Dashboard() {
   const [range, setRange] = useState<Range>(defaultRange)
-  const ready = useReportReady()
-  const d = range.days
-
-  const rev = useMemo(() => revenueSeries(d, range.endAgo), [d, range.endAgo])
-  const channels = useMemo(() => channelStats(d, range.endAgo), [d, range.endAgo])
-  const lifecycle = useMemo(() => lifecycleCounts(), [])
-  const growth = useMemo(() => audienceGrowth(d, range.endAgo), [d, range.endAgo])
-  const opt = useMemo(() => optStats(d, range.endAgo), [d, range.endAgo])
-  const cod = useMemo(() => codStats(), [])
-
-  const totalPlatform = rev.reduce((s, r) => s + r.platform, 0)
-  const totalConv = rev.reduce((s, r) => s + r.conversions, 0)
-  const totalCost = channels.reduce((s, c) => s + c.cost, 0)
-  const newProfiles = growth.reduce((s, g) => s + g.added, 0)
-  const totalProfiles = growth.length > 0 ? growth[growth.length - 1].total : 0
-  const hasRevenue = hasValues(rev)
-  const hasChannels = channels.some((c) => c.sent > 0 || c.revenue > 0)
-  const hasGrowth = hasValues(growth)
-  const hasLifecycle = lifecycle.some((l) => l.count > 0)
-  const hasOpt = opt.some((o) => o.optedIn > 0 || o.optIns > 0 || o.optOuts > 0)
-
-  const inRange = campaignsInRange(d, range.endAgo)
-  const topCampaigns = [...inRange].sort((a, b) => b.revenue - a.revenue).slice(0, 4)
-  const topJourneys = [...journeys].sort((a, b) => b.revenue - a.revenue).slice(0, 4)
+  const query = useApiQuery<DashboardData>(withQuery('/api/admin/reports/dashboard', rangeParams(range)))
 
   const exportAll = () => {
+    const d = query.data
+    if (!d) return
     downloadCsv(`dashboard-${range.key}.csv`, [
-      ['Date', 'Platform revenue', 'Conversions'],
-      ...rev.map((r) => [r.label, r.platform, r.conversions]),
+      ['Date', 'Platform revenue', 'Conversions', 'Messages sent'],
+      ...d.series.map((r) => [r.day, r.revenue, r.conversions, r.messagesSent]),
     ])
     toast.success(`Exported dashboard-${range.key}.csv`)
   }
@@ -84,7 +63,7 @@ function Dashboard() {
         actions={
           <>
             <WeeklySummaryDialog />
-            <Button onClick={exportAll}>Export CSV</Button>
+            <Button onClick={exportAll} disabled={!query.data}>Export CSV</Button>
           </>
         }
       />
@@ -92,273 +71,260 @@ function Dashboard() {
         <DateRangeFilter value={range} onChange={setRange} />
       </FilterBar>
 
-      {!ready ? (
-        <ReportSkeleton kpis={5} panels={4} />
-      ) : (
-        <>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
-            <StatCard label="Revenue from platform" value={fmtRs(totalPlatform)} hint="Attributed to campaigns" sparkline={hasRevenue ? rev.map((r) => r.platform) : undefined} />
-            <StatCard label="Conversions" value={fmtNum(totalConv)} hint={`${totalConv > 0 ? fmtRs(Math.round(totalPlatform / totalConv)) : '\u2013'} per order`} sparkline={hasRevenue ? rev.map((r) => r.conversions) : undefined} />
-            <StatCard label="Messaging cost" value={fmtRs(totalCost)} hint="From provider rates" />
-            <StatCard label="Return on spend" value={totalCost > 0 ? `${(totalPlatform / totalCost).toFixed(1)}x` : '\u2013'} hint="Revenue / messaging cost" />
-            <StatCard label="New profiles" value={fmtNum(newProfiles)} hint={`${fmtNum(totalProfiles)} total`} sparkline={hasGrowth ? growth.map((g) => g.added) : undefined} />
+      <QueryView query={query} title="the dashboard" skeleton={<ReportSkeleton kpis={5} panels={4} />}>
+        {(d) => <DashboardBody d={d} />}
+      </QueryView>
+    </div>
+  )
+}
+
+const COD_LABELS: Array<[keyof DashboardData['cod'], string, string]> = [
+  ['confirmed', 'Confirmed', TEAL],
+  ['unconfirmed', 'Unconfirmed', 'var(--chart-2)'],
+  ['addressChanged', 'Address change requested', 'var(--chart-5)'],
+  ['cancelled', 'Cancelled', RED],
+]
+
+function DashboardBody({ d }: { d: DashboardData }) {
+  const rev = toPoints(d.series, ['revenue', 'conversions'])
+  const totals = cumulative(d.audience.totalBeforeRange, d.audience.growth.map((x) => x.added))
+  const growth = toPoints(d.audience.growth.map((g, i) => ({ ...g, total: totals[i] })), ['added'], ['total'])
+  const hasRevenue = hasValues(rev)
+  const hasChannels = d.channels.some((c) => c.sent > 0 || c.revenue > 0)
+  const hasGrowth = d.audience.newProfiles > 0
+  const hasLifecycle = d.audience.lifecycle.some((l) => l.count > 0)
+  const consent = d.audience.consent.map((o) => ({ ...o, label: channelMeta[o.channel].label, optInRate: d.audience.total > 0 ? (o.optedIn / d.audience.total) * 100 : NaN }))
+  const hasOpt = consent.some((o) => o.optedIn > 0 || o.optInsInRange > 0 || o.optOutsInRange > 0)
+  const codData = COD_LABELS.map(([k, name, color]) => ({ name, value: d.cod[k], color })).filter((x) => x.value > 0)
+  const confirmedRate = d.cod.orders > 0 ? fmtPct(d.cod.confirmed, d.cod.orders) : '\u2013'
+  const perOrder = d.totals.conversions > 0 ? fmtRs(Math.round(d.totals.revenue / d.totals.conversions)) : '\u2013'
+
+  return (
+    <div className="space-y-6">
+      <TruncationNote show={d.truncated} />
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+        <StatCard label="Revenue from platform" value={fmtRs(d.totals.revenue)} hint="Attributed to campaigns" sparkline={hasRevenue ? rev.map((r) => Number(r.revenue)) : undefined} />
+        <StatCard label="Conversions" value={fmtNum(d.totals.conversions)} hint={`${perOrder} per order`} sparkline={hasRevenue ? rev.map((r) => Number(r.conversions)) : undefined} />
+        <StatCard label="Messages sent" value={fmtNum(d.totals.messagesSent)} hint="Test sends excluded" />
+        <StatCard label="Share of online revenue" value={d.totals.platformSharePct === null ? '\u2013' : `${d.totals.platformSharePct}%`} hint={d.totals.platformSharePct === null ? 'No online orders in this range' : `of ${fmtRs(d.totals.onlineRevenue)} online`} />
+        <StatCard label="New profiles" value={fmtNum(d.audience.newProfiles)} hint={`${fmtNum(d.audience.total)} total`} sparkline={hasGrowth ? growth.map((g) => Number(g.added)) : undefined} />
+      </div>
+
+      <ChartCard
+        title="Revenue and conversions"
+        description="Attributed to campaigns and journeys"
+        actions={<ExportButton size="sm" filename="revenue-conversions.csv" rows={() => [['Date', 'Revenue', 'Conversions'], ...d.series.map((r) => [r.day, r.revenue, r.conversions])]} />}
+      >
+        {!hasRevenue ? (
+          <NoData description="Revenue and conversions appear here once a campaign or journey has orders attributed to it." action={<Button variant="outline" nativeButton={false} render={<Link href="/campaigns" />}>Go to campaigns</Button>} />
+        ) : (
+          <>
+            <ChartLabel>Revenue (Rs)</ChartLabel>
+            <AnimatedAreaChart ariaLabel="Revenue attributed to campaigns and journeys over time" data={toRows(rev)} xKey="label" height={200} valueFormatter={rsCompact} series={[{ key: 'revenue', label: 'Revenue', color: BLUE }]} />
+            <div className="mt-4 border-t pt-3">
+              <ChartLabel>Conversions</ChartLabel>
+              <AnimatedLineChart ariaLabel="Conversions attributed to campaigns and journeys over time" data={toRows(rev)} xKey="label" height={120} series={[{ key: 'conversions', label: 'Conversions', color: TEAL }]} />
+            </div>
+          </>
+        )}
+      </ChartCard>
+
+      <ChartCard
+        title="Results by channel"
+        description="Sent, delivered, clicked, conversions and revenue"
+        actions={
+          <>
+            <Link href="/reports/channels" className="text-sm text-primary underline-offset-4 hover:underline">Full channel report</Link>
+            <ExportButton size="sm" filename="results-by-channel.csv" rows={() => [['Channel', 'Sent', 'Delivered', 'Clicked', 'Conversions', 'Revenue'], ...d.channels.map((c) => [channelMeta[c.channel].label, c.sent, c.delivered, c.clicked, c.conversions, c.revenue])]} />
+          </>
+        }
+      >
+        {!hasChannels ? (
+          <NoData description="Send a campaign and its results show up here by channel." action={<Button variant="outline" nativeButton={false} render={<Link href="/campaigns" />}>Go to campaigns</Button>} />
+        ) : (
+          <div className="grid gap-6 lg:grid-cols-[1fr_1.3fr]">
+            <AnimatedBarChart horizontal ariaLabel="Revenue by channel" data={d.channels.map((c) => ({ name: channelMeta[c.channel].label, revenue: c.revenue }))} xKey="name" height={240} valueFormatter={rsCompact} series={[{ key: 'revenue', label: 'Revenue', color: BLUE }]} />
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Channel</TableHead>
+                  <TableHead className="text-right">Sent</TableHead>
+                  <TableHead className="text-right">Delivered</TableHead>
+                  <TableHead className="text-right">Clicked</TableHead>
+                  <TableHead className="text-right">Conv.</TableHead>
+                  <TableHead className="text-right">Revenue</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {d.channels.map((c) => (
+                  <TableRow key={c.channel}>
+                    <TableCell><ChannelBadge channel={c.channel} /></TableCell>
+                    <TableCell className="text-right">{fmtNum(c.sent)}</TableCell>
+                    <TableCell className="text-right">{fmtNum(c.delivered)}</TableCell>
+                    <TableCell className="text-right">{fmtNum(c.clicked)}</TableCell>
+                    <TableCell className="text-right">{fmtNum(c.conversions)}</TableCell>
+                    <TableCell className="text-right">{fmtRs(c.revenue)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           </div>
+        )}
+      </ChartCard>
 
-          <ChartCard
-            title="Revenue and conversions"
-            description="Attributed to campaigns and journeys"
-            actions={<ExportButton size="sm" filename="revenue-conversions.csv" rows={() => [['Date', 'Revenue', 'Conversions'], ...rev.map((r) => [r.label, r.platform, r.conversions])]} />}
-          >
-            {!hasRevenue ? (
-              <NoData description="Revenue and conversions appear here once a campaign or journey has orders attributed to it." action={<Button variant="outline" nativeButton={false} render={<Link href="/campaigns" />}>Go to campaigns</Button>} />
-            ) : (
-              <>
-                <ChartLabel>Revenue (Rs)</ChartLabel>
-                <AnimatedAreaChart
-                  ariaLabel="Revenue attributed to campaigns and journeys over time"
-                  data={toRows(rev)}
-                  xKey="label"
-                  height={200}
-                  valueFormatter={rsCompact}
-                  series={[{ key: 'platform', label: 'Revenue', color: BLUE }]}
-                />
-                <div className="mt-4 border-t pt-3">
-                  <ChartLabel>Conversions</ChartLabel>
-                  <AnimatedLineChart
-                    ariaLabel="Conversions attributed to campaigns and journeys over time"
-                    data={toRows(rev)}
-                    xKey="label"
-                    height={120}
-                    series={[{ key: 'conversions', label: 'Conversions', color: TEAL }]}
-                  />
-                </div>
-              </>
-            )}
-          </ChartCard>
+      <div className="grid gap-6 xl:grid-cols-2">
+        <ChartCard
+          title="Customers by lifecycle stage"
+          description="Profiles in each stage today"
+          actions={<ExportButton size="sm" filename="lifecycle-stages.csv" rows={() => [['Stage', 'Customers'], ...d.audience.lifecycle.map((l) => [l.key, l.count])]} />}
+        >
+          {!hasLifecycle ? (
+            <NoData description="Customers appear here once you import a CSV or connect Shopify." action={<Button variant="outline" nativeButton={false} render={<Link href="/audience/upload" />}>Import customers</Button>} />
+          ) : (
+            <AnimatedBarChart horizontal ariaLabel="Customers in each lifecycle stage" data={d.audience.lifecycle.map((l) => ({ name: { new: 'New', active: 'Active', 'at-risk': 'At risk', lapsed: 'Lapsed' }[l.key], count: l.count }))} xKey="name" height={220} series={[{ key: 'count', label: 'Customers', color: BLUE }]} />
+          )}
+        </ChartCard>
 
-          <ChartCard
-            title="Results by channel"
-            description="Sent, clicked, conversions, revenue and return on spend"
-            actions={
-              <>
-                <Link href="/reports/channels" className="text-sm text-primary underline-offset-4 hover:underline">Full channel report</Link>
-                <ExportButton size="sm" filename="results-by-channel.csv" rows={() => [['Channel', 'Sent', 'Delivered', 'Clicked', 'Conversions', 'Revenue', 'Cost', 'ROAS'], ...channels.map((c) => [channelMeta[c.channel].label, c.sent, c.delivered, c.clicked, c.converted, c.revenue, c.cost, c.cost > 0 ? c.roas.toFixed(1) : ''])]} />
-              </>
-            }
-          >
-            {!hasChannels ? (
-              <NoData description="Send a campaign and its results show up here by channel." action={<Button variant="outline" nativeButton={false} render={<Link href="/campaigns" />}>Go to campaigns</Button>} />
-            ) : (
-              <div className="grid gap-6 lg:grid-cols-[1fr_1.3fr]">
-                <AnimatedBarChart
-                  horizontal
-                  ariaLabel="Revenue by channel"
-                  data={channels.map((c) => ({ name: channelMeta[c.channel].label, revenue: c.revenue }))}
-                  xKey="name"
-                  height={240}
-                  valueFormatter={rsCompact}
-                  series={[{ key: 'revenue', label: 'Revenue', color: BLUE }]}
-                />
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Channel</TableHead>
-                      <TableHead className="text-right">Sent</TableHead>
-                      <TableHead className="text-right">Clicked</TableHead>
-                      <TableHead className="text-right">Conv.</TableHead>
-                      <TableHead className="text-right">Revenue</TableHead>
-                      <TableHead className="text-right">ROAS</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {channels.map((c) => (
-                      <TableRow key={c.channel}>
-                        <TableCell><ChannelBadge channel={c.channel} /></TableCell>
-                        <TableCell className="text-right">{fmtNum(c.sent)}</TableCell>
-                        <TableCell className="text-right">{fmtNum(c.clicked)}</TableCell>
-                        <TableCell className="text-right">{fmtNum(c.converted)}</TableCell>
-                        <TableCell className="text-right">{fmtRs(c.revenue)}</TableCell>
-                        <TableCell className="text-right">{c.cost > 0 ? `${c.roas.toFixed(0)}x` : '\u2013'}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+        <ChartCard
+          title="Audience growth"
+          description="Total customer profiles and new profiles added"
+          actions={<ExportButton size="sm" filename="audience-growth.csv" rows={() => [['Date', 'New profiles', 'Total profiles'], ...d.audience.growth.map((g, i) => [g.day, g.added, totals[i]])]} />}
+        >
+          {!hasGrowth ? (
+            <NoData description="Profile growth appears here once customers are imported or synced in this range." action={<Button variant="outline" nativeButton={false} render={<Link href="/audience/upload" />}>Import customers</Button>} />
+          ) : (
+            <>
+              <ChartLabel>Total profiles</ChartLabel>
+              <AnimatedAreaChart ariaLabel="Total customer profiles over time" data={toRows(growth)} xKey="label" height={150} series={[{ key: 'total', label: 'Total profiles', color: BLUE }]} />
+              <div className="mt-4 border-t pt-3">
+                <ChartLabel>New profiles added</ChartLabel>
+                <AnimatedBarChart ariaLabel="New customer profiles added over time" data={toRows(growth)} xKey="label" height={120} series={[{ key: 'added', label: 'New profiles', color: TEAL }]} />
               </div>
-            )}
-          </ChartCard>
+            </>
+          )}
+        </ChartCard>
+      </div>
 
-          <div className="grid gap-6 xl:grid-cols-2">
-            <ChartCard
-              title="Customers by lifecycle stage"
-              description="Profiles in each stage today"
-              actions={<ExportButton size="sm" filename="lifecycle-stages.csv" rows={() => [['Stage', 'Customers'], ...lifecycle.map((l) => [l.label, l.count])]} />}
-            >
-              {!hasLifecycle ? (
-                <NoData description="Customers appear here once you import a CSV or connect Shopify." action={<Button variant="outline" nativeButton={false} render={<Link href="/audience/upload" />}>Import customers</Button>} />
-              ) : (
-                <AnimatedBarChart
-                  horizontal
-                  ariaLabel="Customers in each lifecycle stage"
-                  data={lifecycle.map((l) => ({ name: l.label, count: l.count }))}
-                  xKey="name"
-                  height={220}
-                  series={[{ key: 'count', label: 'Customers', color: BLUE }]}
-                />
-              )}
-            </ChartCard>
-
-            <ChartCard
-              title="Audience growth"
-              description="Total customer profiles and new profiles added"
-              actions={<ExportButton size="sm" filename="audience-growth.csv" rows={() => [['Date', 'New profiles', 'Total profiles'], ...growth.map((g) => [g.label, g.added, g.total])]} />}
-            >
-              {!hasGrowth ? (
-                <NoData description="Profile growth appears here once customers are imported or synced." action={<Button variant="outline" nativeButton={false} render={<Link href="/audience/upload" />}>Import customers</Button>} />
-              ) : (
-                <>
-                  <ChartLabel>Total profiles</ChartLabel>
-                  <AnimatedAreaChart ariaLabel="Total customer profiles over time" data={toRows(growth)} xKey="label" height={150} series={[{ key: 'total', label: 'Total profiles', color: BLUE }]} />
-                  <div className="mt-4 border-t pt-3">
-                    <ChartLabel>New profiles added</ChartLabel>
-                    <AnimatedBarChart ariaLabel="New customer profiles added over time" data={toRows(growth)} xKey="label" height={120} series={[{ key: 'added', label: 'New profiles', color: TEAL }]} />
-                  </div>
-                </>
-              )}
-            </ChartCard>
-          </div>
-
-          <div className="grid gap-6 xl:grid-cols-2">
-            <ChartCard
-              title="Opt-in and opt-out by channel"
-              description="Consent changes in the period and current opted-in base"
-              actions={<ExportButton size="sm" filename="opt-in-out.csv" rows={() => [['Channel', 'Opted-in base', 'Opt-in rate %', 'New opt-ins', 'Opt-outs'], ...opt.map((o) => [o.label, o.optedIn, o.optInRate.toFixed(1), o.optIns, o.optOuts])]} />}
-            >
-              {!hasOpt ? (
-                <NoData description="Consent is recorded per customer. Import customers with their consent to see it here." action={<Button variant="outline" nativeButton={false} render={<Link href="/audience/upload" />}>Import customers</Button>} />
-              ) : (
-                <>
-                  <AnimatedBarChart
-                    ariaLabel="New opt-ins and opt-outs by channel"
-                    data={toRows(opt)}
-                    xKey="label"
-                    height={200}
-                    series={[{ key: 'optIns', label: 'New opt-ins', color: TEAL }, { key: 'optOuts', label: 'Opt-outs', color: RED }]}
-                  />
-                  <Table className="mt-4">
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Channel</TableHead>
-                        <TableHead className="text-right">Opted-in base</TableHead>
-                        <TableHead className="text-right">Rate</TableHead>
-                        <TableHead className="text-right">Opt-ins</TableHead>
-                        <TableHead className="text-right">Opt-outs</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {opt.map((o) => (
-                        <TableRow key={o.channel}>
-                          <TableCell>{o.label}</TableCell>
-                          <TableCell className="text-right">{fmtNum(o.optedIn)}</TableCell>
-                          <TableCell className="text-right">{pct(o.optInRate)}</TableCell>
-                          <TableCell className="text-right">+{fmtNum(o.optIns)}</TableCell>
-                          <TableCell className="text-right">-{fmtNum(o.optOuts)}</TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </>
-              )}
-            </ChartCard>
-
-            <ChartCard
-              title="COD history"
-              description={`${fmtNum(cod.orders)} COD orders from ${fmtNum(cod.customers)} customers`}
-              actions={<ExportButton size="sm" filename="cod-history.csv" rows={() => [['Status', 'Orders'], ['Accepted', cod.accepted], ['Refused', cod.refused]]} />}
-            >
-              {cod.orders === 0 ? (
-                <NoData description="COD orders appear here once orders are synced from Shopify or your OMS." action={<Button variant="outline" nativeButton={false} render={<Link href="/settings/store" />}>Connect Shopify</Button>} />
-              ) : (
-                <>
-                  <DonutChart
-                    ariaLabel="COD orders accepted and refused"
-                    centerLabel="COD orders"
-                    data={[{ name: 'Accepted', value: cod.accepted, color: TEAL }, { name: 'Refused', value: cod.refused, color: RED }]}
-                  />
-                  <p className="mt-4 border-t pt-3 text-sm text-muted-foreground">Refusal rate <span className="font-medium text-foreground tabular-nums">{fmtPct(cod.refused, cod.orders)}</span></p>
-                </>
-              )}
-            </ChartCard>
-          </div>
-
-          <div className="grid gap-6 xl:grid-cols-2">
-            <ChartCard
-              flush
-              title="Top campaigns"
-              description="Ranked by revenue earned"
-              actions={<ExportButton size="sm" filename="top-campaigns.csv" rows={() => [['Campaign', 'Channel', 'Revenue', 'Cost'], ...topCampaigns.map((c) => [c.name, c.channel, c.revenue, c.cost])]} />}
-            >
-              <Table>
+      <div className="grid gap-6 xl:grid-cols-2">
+        <ChartCard
+          title="Opt-in and opt-out by channel"
+          description="Consent changes in the period and current opted-in base"
+          actions={<ExportButton size="sm" filename="opt-in-out.csv" rows={() => [['Channel', 'Opted-in base', 'Opt-in rate %', 'New opt-ins', 'Opt-outs'], ...consent.map((o) => [o.label, o.optedIn, Number.isFinite(o.optInRate) ? o.optInRate.toFixed(1) : '', o.optInsInRange, o.optOutsInRange])]} />}
+        >
+          {!hasOpt ? (
+            <NoData description="Consent is recorded per customer. Import customers with their consent to see it here." action={<Button variant="outline" nativeButton={false} render={<Link href="/audience/upload" />}>Import customers</Button>} />
+          ) : (
+            <>
+              <AnimatedBarChart ariaLabel="New opt-ins and opt-outs by channel" data={consent.map((o) => ({ label: o.label, optIns: o.optInsInRange, optOuts: o.optOutsInRange }))} xKey="label" height={200} series={[{ key: 'optIns', label: 'New opt-ins', color: TEAL }, { key: 'optOuts', label: 'Opt-outs', color: RED }]} />
+              <Table className="mt-4">
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Campaign</TableHead>
                     <TableHead>Channel</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="text-right">Revenue</TableHead>
-                    <TableHead className="text-right">Cost</TableHead>
+                    <TableHead className="text-right">Opted-in base</TableHead>
+                    <TableHead className="text-right">Rate</TableHead>
+                    <TableHead className="text-right">Opt-ins</TableHead>
+                    <TableHead className="text-right">Opt-outs</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {topCampaigns.length === 0 && (
-                    <TableRow><TableCell colSpan={5}><NoData title="No campaigns yet" description="Create and send a campaign to see how it ranks." action={<Button variant="outline" nativeButton={false} render={<Link href="/campaigns" />}>Go to campaigns</Button>} /></TableCell></TableRow>
-                  )}
-                  {topCampaigns.map((c) => (
-                    <TableRow key={c.id}>
-                      <TableCell><Link href={`/campaigns/${c.id}`} className="font-medium underline-offset-4 hover:underline">{c.name}</Link></TableCell>
-                      <TableCell><ChannelBadge channel={c.channel} /></TableCell>
-                      <TableCell><StatusBadge status={c.status} /></TableCell>
-                      <TableCell className="text-right">{fmtRs(c.revenue)}</TableCell>
-                      <TableCell className="text-right">{fmtRs(c.cost)}</TableCell>
+                  {consent.map((o) => (
+                    <TableRow key={o.channel}>
+                      <TableCell>{o.label}</TableCell>
+                      <TableCell className="text-right">{fmtNum(o.optedIn)}</TableCell>
+                      <TableCell className="text-right">{pct(o.optInRate)}</TableCell>
+                      <TableCell className="text-right">+{fmtNum(o.optInsInRange)}</TableCell>
+                      <TableCell className="text-right">-{fmtNum(o.optOutsInRange)}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
               </Table>
-            </ChartCard>
+            </>
+          )}
+        </ChartCard>
 
-            <ChartCard
-              flush
-              title="Top journeys"
-              description="Ranked by revenue earned"
-              actions={<ExportButton size="sm" filename="top-journeys.csv" rows={() => [['Journey', 'Entered', 'Converted', 'Revenue'], ...topJourneys.map((j) => [j.name, j.entered, j.converted, j.revenue])]} />}
-            >
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Journey</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="text-right">Entered</TableHead>
-                    <TableHead className="text-right">Converted</TableHead>
-                    <TableHead className="text-right">Revenue</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {topJourneys.length === 0 && (
-                    <TableRow><TableCell colSpan={5}><NoData title="No journeys yet" description="Publish a journey to see how it ranks." action={<Button variant="outline" nativeButton={false} render={<Link href="/journeys" />}>Go to journeys</Button>} /></TableCell></TableRow>
-                  )}
-                  {topJourneys.map((j) => (
-                    <TableRow key={j.id}>
-                      <TableCell><Link href={`/journeys/${j.id}`} className="font-medium underline-offset-4 hover:underline">{j.name}</Link></TableCell>
-                      <TableCell><StatusBadge status={j.status} /></TableCell>
-                      <TableCell className="text-right">{fmtNum(j.entered)}</TableCell>
-                      <TableCell className="text-right">{fmtNum(j.converted)}</TableCell>
-                      <TableCell className="text-right">{j.revenue > 0 ? fmtRs(j.revenue) : 'Transactional'}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </ChartCard>
-          </div>
-        </>
-      )}
+        <ChartCard
+          title="COD confirmation"
+          description={`${fmtNum(d.cod.orders)} COD orders placed in this range`}
+          actions={<ExportButton size="sm" filename="cod-confirmation.csv" rows={() => [['Status', 'Orders'], ...COD_LABELS.map(([k, name]) => [name, d.cod[k]])]} />}
+        >
+          {d.cod.orders === 0 ? (
+            <NoData description="COD orders appear here once orders are synced from Shopify or your OMS." action={<Button variant="outline" nativeButton={false} render={<Link href="/settings/store" />}>Connect Shopify</Button>} />
+          ) : (
+            <>
+              <DonutChart ariaLabel="COD orders by confirmation status" centerLabel="COD orders" data={codData} />
+              <p className="mt-4 border-t pt-3 text-sm text-muted-foreground">Confirmed <span className="font-medium text-foreground tabular-nums">{confirmedRate}</span></p>
+            </>
+          )}
+        </ChartCard>
+      </div>
+
+      <div className="grid gap-6 xl:grid-cols-2">
+        <ChartCard
+          flush
+          title="Top campaigns"
+          description="Ranked by revenue earned in this range"
+          actions={<ExportButton size="sm" filename="top-campaigns.csv" rows={() => [['Campaign', 'Channel', 'Sent', 'Conversions', 'Revenue'], ...d.topCampaigns.map((c) => [c.name, c.channel ?? '', c.sent, c.conversions, c.revenue])]} />}
+        >
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Campaign</TableHead>
+                <TableHead>Channel</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead className="text-right">Sent</TableHead>
+                <TableHead className="text-right">Revenue</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {d.topCampaigns.length === 0 && (
+                <TableRow><TableCell colSpan={5}><NoData title="No campaigns sent in this range" description="Send a campaign to see how it ranks." action={<Button variant="outline" nativeButton={false} render={<Link href="/campaigns" />}>Go to campaigns</Button>} /></TableCell></TableRow>
+              )}
+              {d.topCampaigns.map((c) => (
+                <TableRow key={c.id}>
+                  <TableCell><Link href={`/campaigns/${c.id}`} className="font-medium underline-offset-4 hover:underline">{c.name}</Link></TableCell>
+                  <TableCell>{c.channel ? <ChannelBadge channel={c.channel} /> : '\u2013'}</TableCell>
+                  <TableCell><StatusBadge status={c.status} /></TableCell>
+                  <TableCell className="text-right">{fmtNum(c.sent)}</TableCell>
+                  <TableCell className="text-right">{fmtRs(c.revenue)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </ChartCard>
+
+        <ChartCard
+          flush
+          title="Top journeys"
+          description="Ranked by revenue earned in this range"
+          actions={<ExportButton size="sm" filename="top-journeys.csv" rows={() => [['Journey', 'Sent', 'Conversions', 'Revenue'], ...d.topJourneys.map((j) => [j.name, j.sent, j.conversions, j.revenue])]} />}
+        >
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Journey</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead className="text-right">Sent</TableHead>
+                <TableHead className="text-right">Conversions</TableHead>
+                <TableHead className="text-right">Revenue</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {d.topJourneys.length === 0 && (
+                <TableRow><TableCell colSpan={5}><NoData title="No journey messages in this range" description="Publish a journey to see how it ranks." action={<Button variant="outline" nativeButton={false} render={<Link href="/journeys" />}>Go to journeys</Button>} /></TableCell></TableRow>
+              )}
+              {d.topJourneys.map((j) => (
+                <TableRow key={j.id}>
+                  <TableCell><Link href={`/journeys/${j.id}`} className="font-medium underline-offset-4 hover:underline">{j.name}</Link></TableCell>
+                  <TableCell><StatusBadge status={j.status} /></TableCell>
+                  <TableCell className="text-right">{fmtNum(j.sent)}</TableCell>
+                  <TableCell className="text-right">{fmtNum(j.conversions)}</TableCell>
+                  <TableCell className="text-right">{j.revenue > 0 ? fmtRs(j.revenue) : '\u2013'}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </ChartCard>
+      </div>
     </div>
   )
 }

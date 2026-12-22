@@ -6,8 +6,8 @@ import { Label } from '@/components/ui/label'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { segments } from '@/data/collections'
-import { getTemplate, type TriggerKind } from '../../data'
+import { useCampaignOptions } from '../../api'
+import type { TriggerKind } from '../../data'
 import { Field, Panel } from '../../kit'
 import { PopupPreview } from '../../previews'
 import { TestSend } from '../PreviewTest'
@@ -27,7 +27,8 @@ const TRIGGERS: { value: TriggerKind; label: string; unit?: string }[] = [
   { value: 'cart', label: 'On add to cart' },
 ]
 
-export default function PopupContent({ draft, errors, patch }: StepProps) {
+export default function PopupContent({ draft, errors, patch, segments }: StepProps) {
+  const { getTemplate } = useCampaignOptions()
   const p = draft.content.popup
   const set = (v: Partial<typeof p>) => patch('content', { popup: { ...p, ...v } })
   const setVisitors = (v: Partial<typeof p.visitors>) => set({ visitors: { ...p.visitors, ...v } })

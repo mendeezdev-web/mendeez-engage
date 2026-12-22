@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Bell, Copy, Eye, FileText, Folder, FolderInput, FolderPlus, LayoutTemplate, Mail, MessageCircle, MessageSquare, MoreVertical, Pencil, Plus, Search, Trash2 } from 'lucide-react'
+import { Bell, ChevronLeft, ChevronRight, Copy, Eye, FileText, Folder, FolderInput, FolderPlus, LayoutTemplate, Mail, MessageCircle, MessageSquare, MoreVertical, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { Tile } from '@/components/app/tile'
@@ -22,84 +22,60 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import type { Channel, Template } from '@/data/types'
-import { folders as baseFolders, sampleVars, starterTemplates } from './data'
-import { READY_MADE, docForTemplate } from './email/seeds'
+import { api, useApiQuery, withQuery } from '@/lib/api-client'
+import type { Channel } from '@/data/types'
+import { designerPath, emailDocFromRow, templateUrl, TEMPLATES_API, type TemplateFull, type TemplateList, type TemplateListItem } from './api'
+import { folders as baseFolders, sampleVars } from './data'
+import { READY_MADE } from './email/seeds'
+import { emptyDoc } from './email/model'
 import { renderEmailHtml } from './email/render'
-import type { EmailDoc } from './email/model'
-import { popupForTemplate } from './popup/model'
-import { waForTemplate } from './whatsapp/model'
 import { Bidi, PanelHeading, hasUrdu } from './chrome'
 import { Field, MergeTagMenu, SegField, SelectField } from './ui'
-import { readFolders, readOverrides, readUserTemplates, readWaState, upsertUserTemplate, writeCustomFolders, writeOverrides, writeUserTemplatesRaw, type Overrides } from './store'
-import { uid } from './merge'
 
 const CHANNELS: { id: Channel; label: string; icon: typeof Mail }[] = [
   { id: 'whatsapp', label: 'WhatsApp', icon: MessageCircle }, { id: 'sms', label: 'SMS', icon: MessageSquare }, { id: 'email', label: 'Email', icon: Mail },
   { id: 'push', label: 'Web Push', icon: Bell }, { id: 'popup', label: 'Web Pop-up', icon: LayoutTemplate },
 ]
-const BUILT_IN = starterTemplates
-
-type Row = Template & { reason?: string }
+const PAGE_SIZE = 24
+type Row = TemplateListItem
 
 export default function TemplateLibraryPage() {
   const router = useRouter()
-  const [ready, setReady] = useState(false)
-  const [loadError, setLoadError] = useState(false)
-  const [user, setUser] = useState<Template[]>([])
-  const [over, setOver] = useState<Overrides>({ deleted: [], folder: {}, names: {} })
-  const [folderList, setFolderList] = useState<string[]>(baseFolders)
-  const [wa, setWa] = useState<Record<string, { status?: Template['status']; reason?: string }>>({})
   const [channel, setChannel] = useState<Channel>('whatsapp')
   const [folder, setFolder] = useState('All')
   const [q, setQ] = useState('')
+  const [search, setSearch] = useState('')
   const [status, setStatus] = useState('all')
+  const [page, setPage] = useState(0)
+  const [customFolders, setCustomFolders] = useState<string[]>([])
   const [createOpen, setCreateOpen] = useState(false)
   const [preview, setPreview] = useState<Row | null>(null)
   const [folderOpen, setFolderOpen] = useState(false)
   const [folderName, setFolderName] = useState('')
   const [editor, setEditor] = useState<{ channel: 'sms' | 'push'; tpl?: Row } | null>(null)
   const [delTpl, setDelTpl] = useState<Row | null>(null)
+  const [busy, setBusy] = useState(false)
 
-  const reload = () => {
-    try { load(); setLoadError(false) } catch { setLoadError(true) }
-  }
-  const load = () => {
-    const u = readUserTemplates()
-    setUser(u); setOver(readOverrides()); setFolderList(readFolders(baseFolders))
-    const w: Record<string, { status?: Template['status']; reason?: string }> = {}
-    for (const t of [...BUILT_IN, ...u]) {
-      if (t.channel !== 'whatsapp') continue
-      const s = readWaState(t.id)
-      if (s) w[t.id] = { status: s.status === 'draft' ? undefined : s.status, reason: s.rejectionReason }
-    }
-    setWa(w)
-  }
-  useEffect(() => { reload(); setReady(true) }, [])
+  useEffect(() => { const t = setTimeout(() => { setSearch(q.trim()); setPage(0) }, 300); return () => clearTimeout(t) }, [q])
 
-  const all: Row[] = useMemo(() => {
-    const merged = [...BUILT_IN, ...user]
-    return merged.filter((t) => !over.deleted.includes(t.id)).map((t) => ({
-      ...t,
-      name: over.names[t.id] ?? t.name,
-      folder: over.folder[t.id] ?? t.folder,
-      status: t.channel === 'whatsapp' ? (wa[t.id] && 'status' in wa[t.id] ? wa[t.id].status : t.status) : undefined,
-      reason: t.channel === 'whatsapp' ? wa[t.id]?.reason : undefined,
-    }))
-  }, [user, over, wa])
+  const url = withQuery(TEMPLATES_API, { channel, status: channel === 'whatsapp' && status !== 'all' ? status : undefined, folder: folder === 'All' ? undefined : folder, q: search, limit: PAGE_SIZE, offset: page * PAGE_SIZE })
+  const list = useApiQuery<TemplateList>(url)
+  const data = list.data
+  const items = data?.items ?? []
+  const total = data?.total ?? 0
+  const reload = list.reload
 
-  const countBy = (c: Channel) => all.filter((t) => t.channel === c).length
-  const inChannel = all.filter((t) => t.channel === channel)
-  const visible = inChannel.filter((t) => (folder === 'All' || t.folder === folder) && (status === 'all' || (status === 'draft' ? !t.status : t.status === status)) && (!q || `${t.name} ${t.preview} ${t.subject ?? ''}`.toLowerCase().includes(q.toLowerCase())))
-  const userIds = new Set(user.map((u) => u.id))
-  const starters = visible.filter((t) => !userIds.has(t.id))
-  const mine = visible.filter((t) => userIds.has(t.id))
-  const allFolders = Array.from(new Set([...folderList, ...inChannel.map((t) => t.folder)]))
+  // a page that emptied (last item deleted or moved) steps back
+  useEffect(() => { if (data && data.items.length === 0 && page > 0) setPage((p) => p - 1) }, [data, page])
+
+  const inChannelCount = Object.values(data?.folders ?? {}).reduce((a, b) => a + b, 0)
+  const allFolders = useMemo(() => Array.from(new Set([...baseFolders, ...customFolders, ...Object.keys(data?.folders ?? {})])), [customFolders, data])
+  const filtered = !!search || status !== 'all' || folder !== 'All'
+  const label = CHANNELS.find((c) => c.id === channel)?.label
 
   const open = (t: Row) => {
-    if (t.channel === 'email') router.push(`/templates/email/${t.id}`)
-    else if (t.channel === 'popup') router.push(`/templates/popup/${t.id}`)
-    else if (t.channel === 'whatsapp') router.push(`/templates/whatsapp/${t.id}`)
+    const path = designerPath(t.channel, t.id)
+    if (path) router.push(path)
     else setEditor({ channel: t.channel as 'sms' | 'push', tpl: t })
   }
   const create = (c: Channel, readyId?: string) => {
@@ -110,34 +86,29 @@ export default function TemplateLibraryPage() {
     else if (c === 'whatsapp') router.push(`/templates/whatsapp/new-${stamp}`)
     else setEditor({ channel: c as 'sms' | 'push' })
   }
-  const setOverrides = (fn: (o: Overrides) => Overrides) => { const next = fn(over); setOver(next); writeOverrides(next) }
-  const duplicate = (t: Row) => {
-    const copy: Template = { id: uid('dup'), name: `${t.name} (copy)`, channel: t.channel, folder: t.folder, language: t.language, subject: t.subject, preview: t.preview, updatedAt: new Date().toISOString().slice(0, 10) }
-    upsertUserTemplate(copy)
-    // seed the designer draft so the duplicate opens with the same design, even if the original was never opened
-    try {
-      const read = (key: string) => { const raw = localStorage.getItem(`engage:${key}:${t.id}`); return raw ? JSON.parse(raw) : null }
-      const seed = t.channel === 'email' ? { doc: read('email')?.doc ?? docForTemplate(t.id), name: copy.name }
-        : t.channel === 'popup' ? { doc: read('popup')?.doc ?? popupForTemplate(t.id), name: copy.name }
-        : t.channel === 'whatsapp' ? { ...(read('wa') ?? waForTemplate(t.id)), status: 'draft', rejectionReason: undefined, submittedAt: undefined }
-        : null
-      if (seed) localStorage.setItem(`engage:${t.channel === 'whatsapp' ? 'wa' : t.channel}:${copy.id}`, JSON.stringify(seed))
-    } catch { /* ignore */ }
+  const duplicate = async (t: Row) => {
+    const r = await api.post<TemplateFull>(`${templateUrl(t.id)}/duplicate`)
+    if (!r.ok) { toast.error(`Could not duplicate: ${r.error}`); return }
     reload(); toast.success(`Duplicated "${t.name}"`)
   }
-  const remove = (t: Row) => {
-    if (user.some((u) => u.id === t.id)) writeUserTemplatesRaw(user.filter((u) => u.id !== t.id))
-    else setOverrides((o) => ({ ...o, deleted: [...o.deleted, t.id] }))
-    reload(); setDelTpl(null); toast.success(`Deleted "${t.name}"`)
+  const remove = async (t: Row) => {
+    setBusy(true)
+    const r = await api.del(templateUrl(t.id))
+    setBusy(false)
+    if (!r.ok) { toast.error(`Could not delete: ${r.error}`); return }
+    setDelTpl(null); reload(); toast.success(`Deleted "${t.name}"`)
   }
-  const move = (t: Row, f: string) => { setOverrides((o) => ({ ...o, folder: { ...o.folder, [t.id]: f } })); toast.success(`Moved to ${f}`) }
+  const move = async (t: Row, f: string) => {
+    const r = await api.patch<TemplateFull>(templateUrl(t.id), { folder: f })
+    if (!r.ok) { toast.error(`Could not move: ${r.error}`); return }
+    reload(); toast.success(`Moved to ${f}`)
+  }
   const addFolder = () => {
     const n = folderName.trim()
     if (!n) return
-    if (allFolders.includes(n)) { toast.error('A folder with that name already exists'); return }
-    const custom = [...folderList.filter((f) => !baseFolders.includes(f)), n]
-    writeCustomFolders(custom); setFolderList(readFolders(baseFolders)); setFolder(n); setFolderName(''); setFolderOpen(false)
-    toast.success(`Folder "${n}" created`)
+    if (allFolders.some((f) => f.toLowerCase() === n.toLowerCase())) { toast.error('A folder with that name already exists'); return }
+    setCustomFolders((c) => [...c, n]); setFolder(n); setPage(0); setFolderName(''); setFolderOpen(false)
+    toast.success(`Folder "${n}" created`, { description: 'It is saved once a template is moved into it.' })
   }
 
   const card = (t: Row) => (
@@ -151,10 +122,10 @@ export default function TemplateLibraryPage() {
                         <DropdownMenuContent align="end" className="w-44">
                           <DropdownMenuItem onClick={() => setPreview(t)}><Eye /> Preview</DropdownMenuItem>
                           <DropdownMenuItem onClick={() => open(t)}><Pencil /> Edit</DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => duplicate(t)}><Copy /> Duplicate</DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => void duplicate(t)}><Copy /> Duplicate</DropdownMenuItem>
                           <DropdownMenuSub>
                             <DropdownMenuSubTrigger><FolderInput /> Move to folder</DropdownMenuSubTrigger>
-                            <DropdownMenuSubContent>{allFolders.map((f) => <DropdownMenuItem key={f} onClick={() => move(t, f)}>{f}</DropdownMenuItem>)}</DropdownMenuSubContent>
+                            <DropdownMenuSubContent>{allFolders.map((f) => <DropdownMenuItem key={f} onClick={() => void move(t, f)}>{f}</DropdownMenuItem>)}</DropdownMenuSubContent>
                           </DropdownMenuSub>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem variant="destructive" onClick={() => setDelTpl(t)}><Trash2 /> Delete</DropdownMenuItem>
@@ -167,8 +138,8 @@ export default function TemplateLibraryPage() {
                       <Badge variant="outline" className="font-normal"><Folder aria-hidden /> {t.folder}</Badge>
                       <Badge variant="outline" className="font-normal">{t.language}</Badge>
                     </div>
-                    {t.channel === 'whatsapp' && t.status === 'rejected' && <p className="line-clamp-2 text-xs text-destructive" title={t.reason}>{t.reason ?? 'Rejected by Meta. Open to see why.'}</p>}
-                    <div className="text-xs text-muted-foreground tabular-nums">{userIds.has(t.id) ? `Updated ${t.updatedAt}` : 'Starter template'}</div>
+                    {t.channel === 'whatsapp' && t.status === 'rejected' && <p className="line-clamp-2 text-xs text-destructive" title={t.rejectReason ?? undefined}>{t.rejectReason ?? 'Rejected by Meta. Open to see why.'}</p>}
+                    <div className="text-xs text-muted-foreground tabular-nums">Updated {t.updatedAt.slice(0, 10)}</div>
                   </CardContent>
                 </Card>
   )
@@ -180,9 +151,9 @@ export default function TemplateLibraryPage() {
         description="A shared library of message templates for every channel, with folders and search."
         actions={<Button onClick={() => setCreateOpen(true)}><Plus /> Create template</Button>}
       />
-      <Tabs value={channel} onValueChange={(v) => { if (v) { setChannel(v as Channel); setStatus('all') } }}>
+      <Tabs value={channel} onValueChange={(v) => { if (v) { setChannel(v as Channel); setStatus('all'); setFolder('All'); setPage(0) } }}>
         <TabsList>
-          {CHANNELS.map((c) => <TabsTrigger key={c.id} value={c.id}><c.icon /> {c.label} <Badge variant="secondary" className="ml-1 tabular-nums">{ready && !loadError ? countBy(c.id) : '-'}</Badge></TabsTrigger>)}
+          {CHANNELS.map((c) => <TabsTrigger key={c.id} value={c.id}><c.icon /> {c.label} <Badge variant="secondary" className="ml-1 tabular-nums">{data ? data.counts[c.id] ?? 0 : '-'}</Badge></TabsTrigger>)}
         </TabsList>
       </Tabs>
 
@@ -190,47 +161,45 @@ export default function TemplateLibraryPage() {
         <nav aria-label="Folders" className="space-y-1 lg:sticky lg:top-4 lg:self-start">
           <PanelHeading action={<Button variant="ghost" size="icon-sm" aria-label="New folder" onClick={() => setFolderOpen(true)}><FolderPlus /></Button>} className="mb-1 pl-2.5">Folders</PanelHeading>
           {['All', ...allFolders].map((f) => (
-            <Button key={f} variant={folder === f ? 'secondary' : 'ghost'} aria-current={folder === f ? 'true' : undefined} className="w-full justify-start" onClick={() => setFolder(f)}>
+            <Button key={f} variant={folder === f ? 'secondary' : 'ghost'} aria-current={folder === f ? 'true' : undefined} className="w-full justify-start" onClick={() => { setFolder(f); setPage(0) }}>
               <Folder /> <span className="flex-1 truncate text-left">{f === 'All' ? 'All templates' : f}</span>
-              <span className="text-xs text-muted-foreground tabular-nums">{f === 'All' ? inChannel.length : inChannel.filter((t) => t.folder === f).length}</span>
+              <span className="text-xs text-muted-foreground tabular-nums">{data ? (f === 'All' ? inChannelCount : data.folders[f] ?? 0) : ''}</span>
             </Button>
           ))}
         </nav>
 
         <div className="min-w-0">
           <FilterBar sticky={false} className="mb-4">
-            <div className="relative w-full max-w-sm"><Search className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted-foreground" aria-hidden /><Input className="pl-8" aria-label="Search templates" placeholder="Search templates" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+            <div className="relative w-full max-w-sm"><Search className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted-foreground" aria-hidden /><Input className="pl-8" aria-label="Search templates" placeholder="Search by name, subject or text" value={q} onChange={(e) => setQ(e.target.value)} /></div>
             {channel === 'whatsapp' && (
-              <SegField aria-label="Approval status" value={status} onChange={setStatus} options={[{ value: 'all', label: 'All' }, { value: 'draft', label: 'Draft' }, { value: 'approved', label: 'Approved' }, { value: 'pending', label: 'Pending' }, { value: 'rejected', label: 'Rejected' }]} />
+              <SegField aria-label="Approval status" value={status} onChange={(v) => { setStatus(v); setPage(0) }} options={[{ value: 'all', label: 'All' }, { value: 'draft', label: 'Draft' }, { value: 'approved', label: 'Approved' }, { value: 'pending', label: 'Pending' }, { value: 'rejected', label: 'Rejected' }]} />
             )}
           </FilterBar>
 
-          {!ready ? (
+          {list.error ? (
+            <Card><ErrorState title="Could not load templates" description={list.error} onRetry={reload} /></Card>
+          ) : !data ? (
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3" aria-busy="true" aria-label="Loading templates">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-64" />)}</div>
-          ) : loadError ? (
-            <Card><ErrorState title="Could not load templates" description="Your saved templates could not be read from this browser, most likely because the stored data is damaged." onRetry={reload} /></Card>
-          ) : visible.length === 0 ? (
+          ) : items.length === 0 ? (
             <Card>
-              {inChannel.length === 0 ? (
-                <EmptyState icon={FileText} title={`No ${CHANNELS.find((c) => c.id === channel)?.label} templates yet`} description="Templates you create for this channel are listed here." action={<Button onClick={() => create(channel)}><Plus /> Create {CHANNELS.find((c) => c.id === channel)?.label} template</Button>} />
+              {!filtered && inChannelCount === 0 ? (
+                <EmptyState icon={FileText} title={`No ${label} templates yet`} description="Templates you create for this channel are listed here." action={<Button onClick={() => create(channel)}><Plus /> Create {label} template</Button>} />
               ) : (
-                <EmptyState icon={Search} title="No templates match" description="Nothing in this folder matches the search or status filter." action={<Button variant="outline" onClick={() => { setQ(''); setStatus('all'); setFolder('All') }}>Clear filters</Button>} />
+                <EmptyState icon={Search} title="No templates match" description="Nothing matches the folder, search or status filter." action={<Button variant="outline" onClick={() => { setQ(''); setSearch(''); setStatus('all'); setFolder('All'); setPage(0) }}>Clear filters</Button>} />
               )}
             </Card>
           ) : (
-            <div className="space-y-8">
-              {starters.length > 0 && (
-                <section aria-label="Ready-made templates" className="space-y-3">
-                  <div><PanelHeading>Ready-made</PanelHeading><p className="text-xs text-muted-foreground">Starter templates that ship with Mendeez. Open one to edit your own copy of it.</p></div>
-                  <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{starters.map(card)}</div>
-                </section>
+            <div className="space-y-4">
+              <div className={cn('grid gap-4 sm:grid-cols-2 xl:grid-cols-3', list.loading && 'opacity-60')} aria-busy={list.loading}>{items.map(card)}</div>
+              {total > PAGE_SIZE && (
+                <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
+                  <span className="tabular-nums">Showing {page * PAGE_SIZE + 1} to {Math.min(total, (page + 1) * PAGE_SIZE)} of {total}</span>
+                  <div className="flex gap-2">
+                    <Button variant="outline" size="sm" disabled={page === 0} onClick={() => setPage((p) => p - 1)}><ChevronLeft /> Previous</Button>
+                    <Button variant="outline" size="sm" disabled={(page + 1) * PAGE_SIZE >= total} onClick={() => setPage((p) => p + 1)}>Next <ChevronRight /></Button>
+                  </div>
+                </div>
               )}
-              <section aria-label="Your templates" className="space-y-3">
-                <PanelHeading>Your templates</PanelHeading>
-                {mine.length > 0
-                  ? <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{mine.map(card)}</div>
-                  : <Card><EmptyState icon={FileText} title="You have not created any templates yet" description="Duplicate a ready-made template or start a new one." action={<Button onClick={() => create(channel)}><Plus /> Create {CHANNELS.find((c) => c.id === channel)?.label} template</Button>} /></Card>}
-              </section>
             </div>
           )}
         </div>
@@ -259,7 +228,7 @@ export default function TemplateLibraryPage() {
 
       <Dialog open={folderOpen} onOpenChange={setFolderOpen}>
         <DialogContent>
-          <DialogHeader><DialogTitle>New folder</DialogTitle><DialogDescription>Folders are shared by everyone on your team.</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>New folder</DialogTitle><DialogDescription>Folders are shared by everyone on your team. A new folder is kept once a template is moved into it.</DialogDescription></DialogHeader>
           <Field label="Folder name"><Input autoFocus value={folderName} onChange={(e) => setFolderName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') addFolder() }} /></Field>
           <DialogFooter><Button onClick={addFolder}>Create folder</Button></DialogFooter>
         </DialogContent>
@@ -267,8 +236,8 @@ export default function TemplateLibraryPage() {
 
       <Dialog open={!!delTpl} onOpenChange={(o) => !o && setDelTpl(null)}>
         <DialogContent>
-          <DialogHeader><DialogTitle>Delete template?</DialogTitle><DialogDescription>{delTpl?.name} will be removed from the library. Campaigns already using it are not affected.</DialogDescription></DialogHeader>
-          <DialogFooter><Button variant="outline" onClick={() => setDelTpl(null)}>Cancel</Button><Button variant="destructive" onClick={() => delTpl && remove(delTpl)}>Delete</Button></DialogFooter>
+          <DialogHeader><DialogTitle>Delete template?</DialogTitle><DialogDescription>{delTpl?.name} will be removed from the library.{delTpl?.channel === 'whatsapp' && delTpl.waTemplateName ? ' A copy already submitted to Meta stays in your WhatsApp account.' : ''} A template that a campaign still uses cannot be deleted.</DialogDescription></DialogHeader>
+          <DialogFooter><Button variant="outline" onClick={() => setDelTpl(null)}>Cancel</Button><Button variant="destructive" disabled={busy} onClick={() => delTpl && void remove(delTpl)}>{busy ? 'Deleting...' : 'Delete'}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 
@@ -279,18 +248,33 @@ export default function TemplateLibraryPage() {
 }
 
 // ---------------------------------------------------------------- thumbnails & preview
-function emailHtmlFor(id: string): string {
-  let doc: EmailDoc = docForTemplate(id)
-  try { const raw = localStorage.getItem(`engage:email:${id}`); if (raw) doc = (JSON.parse(raw) as { doc: EmailDoc }).doc } catch { /* ignore */ }
-  return renderEmailHtml(doc, { vars: sampleVars })
+const htmlCache = new Map<string, string>() // rendered email previews by id + last update, so thumbnails are fetched once
+
+const previewHtml = (row: TemplateFull) => renderEmailHtml(emailDocFromRow(row, () => emptyDoc()), { vars: sampleVars })
+
+/** Email thumbnails render the saved design; it is fetched once per template version. */
+function EmailThumb({ t }: { t: Row }) {
+  const key = `${t.id}:${t.updatedAt}`
+  const [html, setHtml] = useState<string | null>(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    const hit = htmlCache.get(key)
+    if (hit !== undefined) { setHtml(hit); return }
+    let live = true
+    void api.get<TemplateFull>(templateUrl(t.id)).then((r) => {
+      if (!live) return
+      if (!r.ok) { setFailed(true); return }
+      const h = previewHtml(r.data)
+      htmlCache.set(key, h); setHtml(h)
+    })
+    return () => { live = false }
+  }, [key, t.id])
+  if (failed) return <div className="flex size-full items-center justify-center p-3 text-center text-xs text-muted-foreground">Preview unavailable</div>
+  return html ? <iframe title={t.name} sandbox="" srcDoc={html} tabIndex={-1} className="pointer-events-none origin-top-left border-0 bg-background" style={{ width: 640, height: 640, transform: 'scale(0.4)' }} /> : <Skeleton className="size-full" />
 }
 
 function Thumb({ t }: { t: Row }) {
-  const [html, setHtml] = useState<string | null>(null)
-  useEffect(() => { if (t.channel === 'email') setHtml(emailHtmlFor(t.id)) }, [t.channel, t.id])
-  if (t.channel === 'email') {
-    return html ? <iframe title={t.name} sandbox="" srcDoc={html} tabIndex={-1} className="pointer-events-none origin-top-left border-0 bg-background" style={{ width: 640, height: 640, transform: 'scale(0.4)' }} /> : <Skeleton className="size-full" />
-  }
+  if (t.channel === 'email') return <EmailThumb t={t} />
   const urdu = t.language === 'Urdu' || hasUrdu(t.preview)
   const textProps = { dir: urdu ? 'rtl' : 'ltr', lang: urdu ? 'ur' : undefined, className: urdu ? 'urdu' : undefined } as const
   if (t.channel === 'whatsapp') {
@@ -306,8 +290,8 @@ function Thumb({ t }: { t: Row }) {
 }
 
 function PreviewDialog({ t, onClose, onEdit }: { t: Row | null; onClose: () => void; onEdit: (t: Row) => void }) {
-  const [html, setHtml] = useState('')
-  useEffect(() => { if (t?.channel === 'email') setHtml(emailHtmlFor(t.id)) }, [t])
+  const full = useApiQuery<TemplateFull>(t?.channel === 'email' ? templateUrl(t.id) : null)
+  const html = full.data && full.data.id === t?.id ? previewHtml(full.data) : ''
   return (
     <Dialog open={!!t} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-lg">
@@ -315,7 +299,9 @@ function PreviewDialog({ t, onClose, onEdit }: { t: Row | null; onClose: () => v
           <>
             <DialogHeader><DialogTitle><Bidi>{t.name}</Bidi></DialogTitle><DialogDescription>{t.channel === 'email' ? <>Subject: <Bidi>{t.subject ?? ''}</Bidi></> : `${t.language} template in ${t.folder}`}</DialogDescription></DialogHeader>
             {t.channel === 'email' ? (
-              <iframe title="Preview" sandbox="" srcDoc={html} className="h-96 w-full rounded-md border bg-background" />
+              full.error ? <ErrorState title="Could not load the preview" description={full.error} onRetry={full.reload} />
+                : full.loading || !html ? <Skeleton className="h-96 w-full" />
+                : <iframe title="Preview" sandbox="" srcDoc={html} className="h-96 w-full rounded-md border bg-background" />
             ) : t.channel === 'whatsapp' || t.channel === 'sms' ? (
               <PhoneMockup channel={t.channel} className="h-80" dir={t.language === 'Urdu' || hasUrdu(t.preview) ? 'rtl' : 'ltr'} lang={t.language === 'Urdu' || hasUrdu(t.preview) ? 'ur' : undefined}>{t.preview}</PhoneMockup>
             ) : (
@@ -347,14 +333,15 @@ function TextEditorDialog({ state, folders, onClose, onSaved }: { state: { chann
   const isUrdu = /[\u0600-\u06FF]/.test(body) || language === 'Urdu'
   const per = isUrdu ? 70 : 160
   const parts = Math.max(1, Math.ceil(body.length / (body.length > per ? per - (isUrdu ? 3 : 7) : per)))
-  const save = () => {
+  const [saving, setSaving] = useState(false)
+  const save = async () => {
     if (!state) return
     if (!name.trim() || !body.trim()) { toast.error('Name and message are required'); return }
-    const id = state.tpl?.id ?? uid('utpl')
-    const builtIn = state.tpl && BUILT_IN.some((b) => b.id === id)
-    const finalId = builtIn ? uid('utpl') : id
-    upsertUserTemplate({ id: finalId, name: name.trim(), channel: state.channel, folder, language: language as Template['language'], subject: state.channel === 'push' ? title : undefined, preview: body, updatedAt: new Date().toISOString().slice(0, 10) })
-    if (builtIn) { const o = readOverrides(); writeOverrides({ ...o, deleted: [...o.deleted, id] }) }
+    const payload = { name: name.trim(), folder, language, body, subject: state.channel === 'push' ? title || null : null }
+    setSaving(true)
+    const r = state.tpl ? await api.patch<TemplateFull>(templateUrl(state.tpl.id), payload) : await api.post<TemplateFull>(TEMPLATES_API, { channel: state.channel, ...payload })
+    setSaving(false)
+    if (!r.ok) { toast.error(`Could not save: ${r.error}`); return }
     onSaved(); onClose(); toast.success('Template saved')
   }
   return (
@@ -371,7 +358,7 @@ function TextEditorDialog({ state, folders, onClose, onSaved }: { state: { chann
           <Field label="Language"><SelectField value={language} onChange={setLanguage} options={[{ value: 'English', label: 'English' }, { value: 'Urdu', label: 'Urdu' }]} /></Field>
         </div>
         {state?.channel === 'sms' && <p className="text-xs text-muted-foreground">An opt-out line (for example "Reply STOP to unsubscribe") and short tracked links are added automatically when sending.</p>}
-        <DialogFooter><Button variant="outline" onClick={onClose}>Cancel</Button><Button onClick={save}>Save template</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" onClick={onClose}>Cancel</Button><Button onClick={() => void save()} disabled={saving}>{saving ? 'Saving...' : 'Save template'}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   )

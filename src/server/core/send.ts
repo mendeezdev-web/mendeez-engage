@@ -27,6 +27,7 @@ import { sendWhatsAppTemplate, sendWhatsAppText, type WaTemplateSend } from '../
 import { sendSms } from '../providers/sms'
 import { sendEmail } from '../providers/email'
 import { sendPush } from '../providers/push'
+import { REPLY_ONLY_SENDERS } from '../providers/meta-social'
 import type { SendResult } from '../providers/types'
 import { notify } from './notify'
 import { circuitOpenUntil, isOutage, recordOutage, recordRecovery } from './provider-circuit'
@@ -342,7 +343,7 @@ async function runGate(db: Db, msg: MessageRow, customer: CustomerRow | null, no
   return evaluateGate({
     now, channel: msg.channel, purpose: msg.purpose, address: msg.to_address, consent: consentRows[0]?.status ?? null, suppressed,
     // the sign-up confirmation goes to people who have no order yet
-    hasOrder: customer.total_orders > 0 || !!msg.order_id || msg.purpose_tag === 'optin_confirm', whatsappValid: customer.whatsapp_valid,
+    hasOrder: customer.total_orders > 0 || !!msg.order_id || msg.purpose_tag === 'optin_confirm' || msg.purpose_tag === 'service_reply', whatsappValid: customer.whatsapp_valid,
     sentToday: counters.find((c) => c.window_type === 'day')?.count ?? 0, sentThisWeek: counters.find((c) => c.window_type === 'week')?.count ?? 0,
     applyFrequencyCap: msg.apply_frequency_cap && !msg.freq_slot_consumed, applyQuietHours: msg.apply_quiet_hours, smartSend: msg.smart_send, lastMarketingAt, rules,
   })
@@ -445,6 +446,9 @@ async function dispatch(env: Env, db: Db, msg: MessageRow, customer: CustomerRow
   const p = msg.payload as Dict
   const to = msg.to_address
   if (!to) return { ok: false, retriable: false, error: 'no address' }
+  // reply-only channels (Instagram, Messenger): customer-service replies inside their 24-hour window, never marketing
+  const replyOnly = REPLY_ONLY_SENDERS[msg.channel]
+  if (replyOnly) return replyOnly(env, db, msg, now)
   switch (msg.channel) {
     case 'whatsapp': {
       if (p.kind === 'text') {

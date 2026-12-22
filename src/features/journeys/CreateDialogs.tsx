@@ -20,29 +20,33 @@ import { draftJourneyFromPrompt } from './ai'
 import type { AiDraft } from './ai'
 import { FlowCanvas } from './FlowCanvas'
 import { ENTRY_LABEL } from './types'
-import { createJourney } from './store'
+import { journeyApi } from './store'
 import { FLOW_TEMPLATES, templateSettings } from './templates'
 import type { FlowTemplate } from './templates'
 import { entryTypeLabel } from './format'
 
 const CATEGORIES = ['All', 'Orders & delivery', 'Revenue recovery', 'Lifecycle', 'Win-back series'] as const
 
+/** Creates a draft journey from a ready-made flow and opens the setup wizard. Returns `busy` while the request runs. */
 export function useCreateFromTemplate() {
   const router = useRouter()
-  return (t: FlowTemplate) => {
-    const rec = createJourney({
-      name: t.name, type: t.type, trigger: t.trigger, settings: templateSettings(t), flow: t.build(), templateId: t.id, wizardStep: 0,
-    })
+  const [busy, setBusy] = useState(false)
+  const create = async (t: FlowTemplate) => {
+    setBusy(true)
+    const r = await journeyApi.create({ name: t.name, entryType: t.type, settings: templateSettings(t), graph: t.build(), templateKey: t.id, wizardStep: 0 })
+    setBusy(false)
+    if (!r.ok) { toast.error(r.error); return }
     toast.success(`Draft created from "${t.name}"`)
-    router.push(`/journeys/new?draft=${rec.id}`)
+    router.push(`/journeys/new?draft=${r.data.id}`)
   }
+  return { create, busy }
 }
 
 export function TemplateDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const [q, setQ] = useState('')
   const [cat, setCat] = useState<(typeof CATEGORIES)[number]>('All')
   const [preview, setPreview] = useState<FlowTemplate>()
-  const create = useCreateFromTemplate()
+  const { create, busy } = useCreateFromTemplate()
   const previewGraph = useMemo(() => preview?.build(), [preview])
   const list = FLOW_TEMPLATES.filter((t) => (cat === 'All' || t.category === cat) && `${t.name} ${t.trigger} ${t.messages}`.toLowerCase().includes(q.toLowerCase()))
   return (
@@ -74,7 +78,7 @@ export function TemplateDialog({ open, onOpenChange }: { open: boolean; onOpenCh
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setPreview(undefined)}>All templates</Button>
-              <Button onClick={() => create(preview)}>Use template</Button>
+              <Button disabled={busy} onClick={() => create(preview)}>{busy ? 'Creating…' : 'Use template'}</Button>
             </DialogFooter>
           </>
         ) : (
@@ -108,7 +112,7 @@ export function TemplateDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                       </div>
                       <div className="flex gap-2">
                         <Button variant="outline" onClick={() => setPreview(t)} aria-label={`Preview ${t.name}`}>Preview</Button>
-                        <Button onClick={() => create(t)} aria-label={`Use template ${t.name}`}>Use template</Button>
+                        <Button disabled={busy} onClick={() => create(t)} aria-label={`Use template ${t.name}`}>Use template</Button>
                       </div>
                     </CardContent>
                   </Card>
@@ -140,15 +144,16 @@ export function AiDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
     setDraft(undefined)
     setTimeout(() => { setDraft(draftJourneyFromPrompt(prompt)); setBusy(false) }, 900)
   }
-  const openInBuilder = () => {
+  const [saving, setSaving] = useState(false)
+  const openInBuilder = async () => {
     if (!draft) return
-    const rec = createJourney({
-      name: draft.name, type: draft.type, trigger: draft.summary[0].replace('Trigger: ', ''), settings: draft.settings, flow: draft.flow,
-      aiPrompt: prompt, templateId: draft.templateId, wizardStep: 0,
-    })
+    setSaving(true)
+    const r = await journeyApi.create({ name: draft.name, entryType: draft.type, settings: draft.settings, graph: draft.flow, aiPrompt: prompt, templateKey: draft.templateId, wizardStep: 0 })
+    setSaving(false)
+    if (!r.ok) { toast.error(r.error); return }
     toast.success('Draft journey created. Review it before publishing.')
     onOpenChange(false)
-    router.push(`/journeys/${rec.id}/edit`)
+    router.push(`/journeys/${r.data.id}/edit`)
   }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -178,7 +183,7 @@ export function AiDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
           {draft
-            ? <Button onClick={openInBuilder}>Open in builder</Button>
+            ? <Button onClick={openInBuilder} disabled={saving}>{saving ? 'Creating…' : 'Open in builder'}</Button>
             : <Button onClick={generate} disabled={busy}>Generate draft</Button>}
         </DialogFooter>
       </DialogContent>

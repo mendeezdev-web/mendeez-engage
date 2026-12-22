@@ -4,12 +4,13 @@ import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
 import { ReactFlowProvider } from '@xyflow/react'
-import { format } from 'date-fns'
+import { endOfDay, format, startOfDay } from 'date-fns'
 import type { DateRange } from 'react-day-picker'
 import { Download, Pause, Pencil, Play, Workflow } from 'lucide-react'
 import { toast } from 'sonner'
 import { AnimatedAreaChart, AnimatedLineChart } from '@/components/app/charts'
 import { EmptyState } from '@/components/app/empty-state'
+import { ErrorState } from '@/components/app/error-state'
 import { SectionCard } from '@/components/app/section-card'
 import { PageHeader } from '@/components/app/page-header'
 import { StatCard } from '@/components/app/stat-card'
@@ -18,59 +19,56 @@ import { Badge } from '@/components/ui/badge'
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { segments } from '@/data/collections'
 import { fmtNum, fmtPct, fmtRs } from '@/lib/format'
 import { CodOmsTable } from './CodOms'
 import { FlowCanvas } from './FlowCanvas'
-import { computeCounts, depths, nodeTitle, pct } from './graph'
+import { depths, mergeCounts, nodeTitle, pct } from './graph'
 import { downloadCsv } from '@/lib/csv'
 import { entryLine, entryTypeLabel, reentryLine, fmtDate, fmtTime } from './format'
-import { toggleJourneyPause, useJourneyRecord } from './store'
+import { journeyApi, useJourneyOptions, useJourneyRecord, useJourneyReport } from './store'
 import { blockMeta, ENTRY_LABEL, TIMEZONES } from './types'
 import type { NodeCounts } from './types'
 import { DateRangeFilter } from './ui-bits'
 import { channelMeta } from '@/components/app/channel'
 import type { Channel } from '@/data/types'
 
-type Day = { day: string; entered: number; exited: number; converted: number; rate: number }
-
-/** Daily figures come from journey events. None are recorded yet. */
-const DAILY: Day[] = []
-
 export default function JourneyReportPage() {
   const { id } = useParams<{ id: string }>()
-  const rec = useJourneyRecord(id)
+  const recQ = useJourneyRecord(id)
+  const rec = recQ.data
   const [range, setRange] = useState<DateRange>()
   const [selectedNode, setSelectedNode] = useState<string>()
-
-  const filtered = DAILY
-  const chartRows = DAILY
+  const apiRange = useMemo(() => (range?.from ? { from: startOfDay(range.from).toISOString(), to: endOfDay(range.to ?? range.from).toISOString() } : undefined), [range])
+  const repQ = useJourneyReport(id, apiRange)
+  const { data: opts } = useJourneyOptions()
+  const report = repQ.data
 
   const flow = rec?.flow
-  const baseCounts = useMemo(() => (flow ? computeCounts(flow) : {}), [flow])
+  const counts: Record<string, NodeCounts> = useMemo(() => (flow ? mergeCounts(flow, report?.nodes) : {}), [flow, report])
 
   if (!rec || !flow) {
     return (
       <div>
         <PageHeader title="Journey report" />
         <SectionCard>
-          <EmptyState icon={Workflow} title="Journey not found" description="It may have been deleted, or the link is wrong." action={<Button nativeButton={false} render={<Link href="/journeys" />}>Back to journeys</Button>} />
+          {recQ.loading ? <Skeleton className="h-72 w-full" />
+            : recQ.error && !/not found/i.test(recQ.error) ? <ErrorState title="Could not load this journey" description={recQ.error} onRetry={recQ.reload} />
+            : <EmptyState icon={Workflow} title="Journey not found" description="It may have been deleted, or the link is wrong." action={<Button nativeButton={false} render={<Link href="/journeys" />}>Back to journeys</Button>} />}
         </SectionCard>
       </div>
     )
   }
 
-  // Per-day rows are the source when there are any; otherwise the journey's own recorded totals.
-  const totals = filtered.length
-    ? filtered.reduce((a, d) => ({ entered: a.entered + d.entered, exited: a.exited + d.exited, converted: a.converted + d.converted }), { entered: 0, exited: 0, converted: 0 })
-    : { entered: rec.entered, exited: Number.NaN, converted: rec.converted }
-  const revenue = rec.revenue
+  const t = report?.totals
+  const filtered = report?.daily ?? []
+  const chartRows = filtered
+  const totals = { entered: t?.entered ?? 0, exited: (t?.completed ?? 0) + (t?.exited ?? 0), converted: t?.converted ?? 0 }
+  const revenue = t?.revenue ?? 0
   const cvr = fmtPct(totals.converted, totals.entered)
-  const counts: Record<string, NodeCounts> = baseCounts
-  const noData = rec.status === 'draft' || rec.entered === 0
-
+  const noData = rec.status === 'draft' || (!!report && totals.entered === 0 && !range)
   const order = [...flow.nodes].sort((a, b) => (depths(flow).get(a.id) ?? 0) - (depths(flow).get(b.id) ?? 0))
   const channelRows = Object.values(
     flow.nodes.filter((n) => n.type === 'send').reduce<Record<string, { channel: string; blocks: number; sent: number; delivered: number; clicked: number; closed: number; converted: number }>>((acc, n) => {
@@ -87,14 +85,14 @@ export default function JourneyReportPage() {
     }, {}),
   )
 
-  const seg = segments.find((s) => s.id === rec.settings.segmentId)
+  const seg = opts?.segments.find((x) => x.id === rec.settings.segmentId)
   const s = rec.settings
   const rangeLabel = range?.from ? `${format(range.from, 'd MMM')} – ${format(range.to ?? range.from, 'd MMM yyyy')}` : 'Last 30 days'
 
   const download = () => {
     const rows: (string | number)[][] = [
       [`Journey report: ${rec.name}`], ['Date range', rangeLabel], [],
-      ['Entered', totals.entered], ['Exited', fmtNum(totals.exited)], ['Click-through rate', '–'], ['Conversions', totals.converted], ['Conversion rate', cvr], ['Revenue (Rs)', revenue], [],
+      ['Entered', totals.entered], ['Exited', fmtNum(totals.exited)], ['Click-through rate', t?.ctr == null ? '–' : `${t.ctr}%`], ['Conversions', totals.converted], ['Conversion rate', cvr], ['Revenue (Rs)', revenue], [],
       ['Day', 'Entered', 'Exited', 'Converted', 'Conversion rate %'],
       ...filtered.map((d) => [d.day, d.entered, d.exited, d.converted, d.rate]), [],
       ['Block', 'Type', 'Reached', 'Sent', 'Clicked', 'Converted', 'Dropped off'],
@@ -103,8 +101,12 @@ export default function JourneyReportPage() {
     downloadCsv(`${rec.name.toLowerCase().replace(/\s+/g, '-')}-report.csv`, rows)
     toast.success('Report downloaded')
   }
-  const togglePause = () => {
-    toast.success(toggleJourneyPause(rec.id) === 'paused' ? 'Journey paused' : 'Journey resumed')
+  const togglePause = async () => {
+    const wasPaused = rec.status === 'paused'
+    const r = await (wasPaused ? journeyApi.resume(rec.id) : journeyApi.pause(rec.id))
+    if (!r.ok) { toast.error(r.error); return }
+    toast.success(wasPaused ? 'Journey resumed' : 'Journey paused')
+    recQ.reload()
   }
 
   return (
@@ -123,7 +125,7 @@ export default function JourneyReportPage() {
           <>
             <DateRangeFilter value={range} onChange={setRange} placeholder="Last 30 days" />
             <Button variant="outline" onClick={download} disabled={noData}><Download className="size-4" /> Download report</Button>
-            {rec.status !== 'draft' && <Button variant="outline" onClick={togglePause}>{rec.status === 'paused' ? <><Play className="size-4" /> Resume</> : <><Pause className="size-4" /> Pause</>}</Button>}
+            {(rec.status === 'active' || rec.status === 'paused') && <Button variant="outline" onClick={togglePause}>{rec.status === 'paused' ? <><Play className="size-4" /> Resume</> : <><Pause className="size-4" /> Pause</>}</Button>}
             <Button nativeButton={false} render={<Link href={`/journeys/${rec.id}/edit`} />}><Pencil className="size-4" /> Edit journey</Button>
           </>
         }
@@ -134,9 +136,11 @@ export default function JourneyReportPage() {
         {rec.unpublishedChanges && <Badge variant="secondary">Unpublished changes</Badge>}
       </div>
 
-      {noData ? (
+      {repQ.loading && !report ? <Skeleton className="h-72 w-full" /> : repQ.error && !report ? (
+        <SectionCard><ErrorState title="Could not load the results" description={repQ.error} onRetry={repQ.reload} /></SectionCard>
+      ) : noData ? (
         <SectionCard>
-          <EmptyState icon={Workflow} title="No results yet" description={rec.status === 'draft' ? 'This journey is still a draft. Publish it and results appear here as customers enter.' : 'Nobody has entered this journey yet. The next run is scheduled.'} action={<Button nativeButton={false} render={<Link href={`/journeys/${rec.id}/edit`} />}>Open builder</Button>} />
+          <EmptyState icon={Workflow} title="No results yet" description={rec.status === 'draft' ? 'This journey is still a draft. Publish it and results appear here as customers enter.' : rec.type === 'event' ? 'Nobody has entered this journey yet. Customers enter when they do the trigger event.' : 'Nobody has entered this journey yet. It enters its segment at the next scheduled run.'} action={<Button nativeButton={false} render={<Link href={`/journeys/${rec.id}/edit`} />}>Open builder</Button>} />
         </SectionCard>
       ) : (
         <Tabs defaultValue="performance">
@@ -148,10 +152,10 @@ export default function JourneyReportPage() {
           <TabsContent value="performance" className="mt-4 space-y-6">
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
               <StatCard label="Entered" value={fmtNum(totals.entered)} hint={rangeLabel} />
-              <StatCard label="Exited" value={fmtNum(totals.exited)} hint={`${fmtPct(totals.exited, totals.entered)} of entered`} />
-              <StatCard label="Click-through rate" value={'–'} />
+              <StatCard label="Exited" value={fmtNum(totals.exited)} hint={`${fmtPct(totals.exited, totals.entered)} of entered · ${fmtNum(t?.active ?? 0)} still inside`} />
+              <StatCard label="Click-through rate" value={t?.ctr == null ? '–' : `${t.ctr}%`} hint={t?.sent ? `${fmtNum(t.clicked)} clicks on ${fmtNum(t.sent)} messages` : 'No messages sent yet'} />
               <StatCard label="Conversions" value={fmtNum(totals.converted)} hint={`${cvr} conversion rate`} />
-              <StatCard label="Revenue" value={fmtRs(revenue)} hint={rec.converted ? `${fmtRs(Math.round(rec.revenue / rec.converted))} per conversion` : undefined} />
+              <StatCard label="Revenue" value={fmtRs(revenue)} hint={totals.converted ? `${fmtRs(Math.round(revenue / totals.converted))} per conversion` : undefined} />
             </div>
 
             <div className="grid gap-6 lg:grid-cols-2">
@@ -190,7 +194,7 @@ export default function JourneyReportPage() {
                       <dt className="text-xs text-muted-foreground">Segment</dt>
                       <dd className="mt-1 flex flex-wrap gap-1">
                         {s.segmentMode === 'everyone' && <Badge variant="outline">Everyone</Badge>}
-                        {s.segmentMode === 'saved' && seg && <><Badge variant="secondary">{seg.name}</Badge>{seg.rules.map((r) => <Badge key={r} variant="outline" className="h-auto whitespace-normal py-0.5">{r}</Badge>)}</>}
+                        {s.segmentMode === 'saved' && <Badge variant="secondary">{seg?.name ?? 'Saved segment'}</Badge>}
                         {s.segmentMode === 'rules' && <Badge variant="secondary">Custom rules ({s.ruleGroups.reduce((a, g) => a + g.rows.length, 0)})</Badge>}
                       </dd>
                     </div>

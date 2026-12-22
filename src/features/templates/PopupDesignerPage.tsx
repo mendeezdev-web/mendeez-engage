@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
 import { DndContext, DragOverlay, PointerSensor, closestCenter, useDraggable, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
@@ -17,15 +17,17 @@ import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
 import { Textarea } from '@/components/ui/textarea'
-import { DraftWarning, EditorSkeleton, ConnectShopify, PanelHeading, SaveStatus, SwitchRow, TemplateGate } from './chrome'
-import { collections, folders, starterTemplates } from './data'
-import { useDraft, useHistory } from './history'
+import { api } from '@/lib/api-client'
+import { popupDocFromRow, popupToPayload, TEMPLATES_API, type TemplateFull } from './api'
+import { EditorSkeleton, ConnectShopify, PanelHeading, SaveStatus, SwitchRow, TemplateLoader } from './chrome'
+import { collections, folders } from './data'
+import { useHistory } from './history'
 import { uid } from './merge'
-import { upsertUserTemplate } from './store'
+import { useTemplateSave } from './save'
 import { ImagePicker } from './email/ImagePicker'
 import { EditorContext } from './email/context'
 import { PopupFrame } from './popup/PopupView'
-import { EL_META, FIELD_KINDS, FORMATS, newEl, popupForTemplate, type ElType, type FieldKind, type PopupDoc, type PopupEl, type PopupFormat } from './popup/model'
+import { EL_META, FIELD_KINDS, FORMATS, newEl, blankPopup, type ElType, type FieldKind, type PopupDoc, type PopupEl, type PopupFormat } from './popup/model'
 import { ColorField, Field, MergeTagMenu, NumField, SegField, SelectField, SliderField } from './ui'
 
 interface PalData { kind: 'new-el'; type: ElType; field?: FieldKind }
@@ -41,38 +43,28 @@ const EL_ICONS: Record<ElType, ReactNode> = { text: <Type className="size-4" />,
 
 export default function PopupDesignerPage() {
   const { id } = useParams<{ id: string }>()
-  return <TemplateGate id={id}><Designer key={id} id={id} /></TemplateGate>
+  return <TemplateLoader id={id} channel="popup">{(row) => <Designer key={id} row={row} />}</TemplateLoader>
 }
 
-function Designer({ id }: { id: string }) {
-  const h = useHistory<PopupDoc>(() => popupForTemplate(id))
+function Designer({ row }: { row: TemplateFull | null }) {
+  const h = useHistory<PopupDoc>(() => (row ? popupDocFromRow(row, () => blankPopup()) : blankPopup()))
   const doc = h.state
-  const baseName = useMemo(() => starterTemplates.find((t) => t.id === id)?.name ?? 'Untitled pop-up', [id])
-  const [name, setName] = useState(baseName)
+  const [name, setName] = useState(row?.name ?? 'Untitled pop-up')
+  const [folder] = useState(row?.folder ?? 'Acquisition')
+  const [tplBusy, setTplBusy] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop')
   const [mode, setMode] = useState<'edit' | 'preview'>('edit')
   const [step, setStep] = useState<'form' | 'success'>('form')
   const [loaded, setLoaded] = useState(false)
-  const [loadFailed, setLoadFailed] = useState(false)
   const [dragLabel, setDragLabel] = useState<string | null>(null)
   const [tplOpen, setTplOpen] = useState(false)
   const [tplName, setTplName] = useState('')
   const [tplFolder, setTplFolder] = useState('Acquisition')
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
 
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(`engage:popup:${id}`)
-      if (raw) { const d = JSON.parse(raw) as { doc: PopupDoc; name?: string }; h.reset(d.doc); if (d.name) setName(d.name) }
-    } catch { setLoadFailed(true) }
-    setLoaded(true)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id])
-  const lastSaved = useDraft(loaded, `engage:popup:${id}`, () => ({
-    value: { doc, name },
-    tpl: id.startsWith('new') ? { id, name, channel: 'popup', folder: 'Acquisition', language: 'English', preview: doc.elements.find((e) => e.type === 'text')?.props.text ?? '', updatedAt: new Date().toISOString().slice(0, 10) } : undefined,
-  }), [doc, name])
+  useEffect(() => { setLoaded(true) }, [])
+  const save = useTemplateSave({ channel: 'popup', initialId: row?.id ?? null, enabled: true, build: () => popupToPayload(doc, name.trim() || 'Untitled pop-up', folder), deps: [doc, name, folder] })
 
   const set = (patch: Partial<PopupDoc>, key?: string) => h.set((d) => ({ ...d, ...patch }), key)
   const setEl = (elId: string, patch: Record<string, unknown>) => h.set((d) => ({ ...d, elements: d.elements.map((e) => (e.id === elId ? { ...e, props: { ...e.props, ...patch } } : e)) }), `${elId}:${Object.keys(patch)[0]}`)
@@ -102,13 +94,14 @@ function Designer({ id }: { id: string }) {
     }
   }
 
-  const saveTemplate = () => {
+  const saveTemplate = async () => {
     if (!tplName.trim()) { toast.error('Give the template a name'); return }
-    const tid = uid('utpl')
-    try { localStorage.setItem(`engage:popup:${tid}`, JSON.stringify({ doc, name: tplName })) } catch { /* ignore */ }
-    upsertUserTemplate({ id: tid, name: tplName, channel: 'popup', folder: tplFolder, language: 'English', preview: doc.elements.find((e) => e.type === 'text')?.props.text ?? '', updatedAt: new Date().toISOString().slice(0, 10) })
+    setTplBusy(true)
+    const r = await api.post<TemplateFull>(TEMPLATES_API, { channel: 'popup', ...popupToPayload(doc, tplName.trim(), tplFolder) })
+    setTplBusy(false)
+    if (!r.ok) { toast.error(`Could not save the copy: ${r.error}`); return }
     setTplOpen(false)
-    toast.success(`Saved as template "${tplName}"`)
+    toast.success(`Saved a copy as "${r.data.name}"`)
   }
 
   return (
@@ -119,13 +112,12 @@ function Designer({ id }: { id: string }) {
         actions={
           <>
             <Input aria-label="Template name" className="w-44" value={name} onChange={(e) => setName(e.target.value)} />
-            <SaveStatus at={lastSaved} />
+            <SaveStatus info={save.info} onRetry={() => void save.saveNow()} />
             <Link href="/templates" className={buttonVariants({ variant: 'outline' })}><ArrowLeft /> Templates</Link>
-            <Button variant="outline" onClick={() => { setTplName(name); setTplOpen(true) }}><Save /> Save as template</Button>
+            <Button variant="outline" onClick={() => { setTplName(name); setTplOpen(true) }}><Save /> Save a copy</Button>
           </>
         }
       />
-      {loadFailed && <DraftWarning what="pop-up" />}
       {!loaded ? <EditorSkeleton /> : (
       <DndContext id="popup-designer-dnd" sensors={sensors} collisionDetection={closestCenter} onDragStart={(e) => setDragLabel(String((e.active.data.current as PalData)?.kind === 'new-el' ? 'New element' : 'Element'))} onDragEnd={onDragEnd} onDragCancel={() => setDragLabel(null)}>
         <div className="grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)] xl:grid-cols-[230px_minmax(0,1fr)_300px]">
@@ -181,10 +173,10 @@ function Designer({ id }: { id: string }) {
 
       <Dialog open={tplOpen} onOpenChange={setTplOpen}>
         <DialogContent>
-          <DialogHeader><DialogTitle>Save as template</DialogTitle><DialogDescription>Reuse this pop-up design in future campaigns.</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>Save a copy as a new template</DialogTitle><DialogDescription>This pop-up is already saved automatically. A copy is a separate template.</DialogDescription></DialogHeader>
           <Field label="Template name"><Input value={tplName} onChange={(e) => setTplName(e.target.value)} /></Field>
           <Field label="Folder"><SelectField value={tplFolder} onChange={setTplFolder} options={folders.map((f) => ({ value: f, label: f }))} /></Field>
-          <DialogFooter><Button onClick={saveTemplate}>Save template</Button></DialogFooter>
+          <DialogFooter><Button onClick={() => void saveTemplate()} disabled={tplBusy}>{tplBusy ? 'Saving...' : 'Save copy'}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
     </EditorContext.Provider>

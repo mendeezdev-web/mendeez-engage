@@ -37,6 +37,7 @@ export interface AdminAuth { db: Db; user: AdminUser }
 
 /** Capability -> roles that may use it (app role names, as in src/lib/auth/roles.ts). */
 export const PERMISSIONS = {
+  view: ['admin', 'manager', 'executive', 'support', 'viewer'], // read-only screens (reports, lists)
   sendCampaigns: ['admin', 'manager'],
   draftCampaigns: ['admin', 'manager', 'executive'],
   manageSegments: ['admin', 'manager', 'executive'],

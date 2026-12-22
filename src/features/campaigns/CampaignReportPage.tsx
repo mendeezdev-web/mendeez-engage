@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import Link from 'next/link'
 import { useParams, useRouter } from 'next/navigation'
 import { Check, X, Copy, Download, Pause, Pencil, Play } from 'lucide-react'
@@ -21,28 +21,27 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import { fmtNum, fmtRs } from '@/lib/format'
-import type { Campaign, Template } from '@/data/types'
+import type { Template } from '@/data/types'
+import { useApiQuery } from '@/lib/api-client'
 import { approveCampaign, RejectCampaignDialog } from './approval'
-import { RULE_DEFAULTS, allTemplatesFor, campaignActions, draftStore, fmtPct, fmtRate, fmtSendAt, getSegment, pct, reachFor, typeMeta, useCampaign, useCustomSegments } from './data'
+import { CampaignOptionsProvider, campaignAction, fmtCreated, scheduleText, useCampaignOptions, type CampaignDetail, type CampaignReport } from './api'
+import { RULE_DEFAULTS, emptyDraft, fmtPct, fmtRate, getSegment, mergeDraft, pct, reachFor, typeMeta, type CampaignDraft } from './data'
 import { TemplatePreviewBody } from './previews'
 import { downloadCsv } from '@/lib/csv'
 
 /* ------------------------------------------------------------------ report data */
 
-type DayPoint = {
-  date: string
-  label: string
-  sent: number; delivered: number; opened: number; clicked: number; conversions: number; revenue: number
-  ctr: number; cvr: number
-}
+const DAY_LABEL = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+/** Per-day points from the report endpoint, with a short label for the chart axis. */
+const toSeries = (r: CampaignReport) => r.daily.map((d) => ({ ...d, label: DAY_LABEL.format(new Date(`${d.date}T00:00:00Z`)) }))
 
-/** Per-day results come from message events, which are not connected yet, so there are no daily points. */
-function buildSeries(_c: Campaign): DayPoint[] {
-  return []
-}
-
-function templateForCampaign(c: Campaign): Template | undefined {
-  return allTemplatesFor(c.channel)[0]
+/** The message the campaign sends, as a Template for the preview component (SMS and push live in the campaign, not in a template). */
+function previewTemplate(c: CampaignReport['campaign'], dr: CampaignDraft, picked: Template | undefined): Template | undefined {
+  const base = { id: c.id, folder: '', language: 'English' as const, updatedAt: c.createdAt }
+  if (c.channel === 'sms') return dr.content.sms.text ? { ...base, name: c.name, channel: 'sms', preview: dr.content.sms.text } : undefined
+  if (c.channel === 'push') return dr.content.push.title || dr.content.push.message ? { ...base, name: dr.content.push.title || c.name, channel: 'push', preview: dr.content.push.message } : undefined
+  if (c.channel === 'email' && picked) return { ...picked, subject: dr.content.email.subject || picked.subject, preview: dr.content.email.preheader || picked.preview }
+  return picked
 }
 
 /* ------------------------------------------------------------------ page */
@@ -61,38 +60,53 @@ function ReportSkeleton() {
 }
 
 export default function CampaignReportPage() {
+  return (
+    <CampaignOptionsProvider>
+      <Report />
+    </CampaignOptionsProvider>
+  )
+}
+
+function Report() {
   const params = useParams<{ id: string }>()
   const router = useRouter()
-  const campaign = useCampaign(params.id)
-  const customSegments = useCustomSegments()
-  const [mounted, setMounted] = useState(false)
+  const { segments, getTemplate } = useCampaignOptions()
+  const rq = useApiQuery<CampaignReport>(`/api/admin/campaigns/${params.id}/report`)
+  const dq = useApiQuery<CampaignDetail>(`/api/admin/campaigns/${params.id}`)
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [rejecting, setRejecting] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const reload = () => { rq.reload(); dq.reload() }
 
-  useEffect(() => { setMounted(true) }, [])
+  if (!rq.data && rq.loading) return <ReportSkeleton />
 
-  const chartData = buildSeries(campaign ?? ({} as Campaign))
-
-  if (!mounted) return <ReportSkeleton />
-
-  if (!campaign) {
+  if (!rq.data) {
+    const missing = /not found/i.test(rq.error ?? '')
     return (
       <>
-        <PageHeader title="Campaign not found" actions={<Button variant="outline" nativeButton={false} render={<Link href="/campaigns" />}>Back to campaigns</Button>} />
+        <PageHeader title={missing ? 'Campaign not found' : 'Campaign report'} actions={<Button variant="outline" nativeButton={false} render={<Link href="/campaigns" />}>Back to campaigns</Button>} />
         <SectionCard>
-          <ErrorState
-            title="This campaign could not be found"
-            description={`No campaign has the id "${params.id}". It may have been deleted, or the link is out of date.`}
-            action={<Button nativeButton={false} render={<Link href="/campaigns" />}>Open the campaign list</Button>}
-          />
+          {missing ? (
+            <ErrorState
+              title="This campaign could not be found"
+              description={`No campaign has the id "${params.id}". It may have been deleted, or the link is out of date.`}
+              action={<Button nativeButton={false} render={<Link href="/campaigns" />}>Open the campaign list</Button>}
+            />
+          ) : (
+            <ErrorState title="Could not load this report" description={rq.error ?? undefined} onRetry={reload} />
+          )}
         </SectionCard>
       </>
     )
   }
 
+  const report = rq.data
+  const campaign = report.campaign
+  const chartData = toSeries(report)
   const c = campaign
-  const segment = getSegment(c.segmentId, customSegments)
-  const template = templateForCampaign(c)
+  const segment = getSegment(c.segmentId, segments)
+  const dr = dq.data ? mergeDraft(emptyDraft(c.channel), dq.data.draft) : null
+  const template = dr ? previewTemplate(c, dr, getTemplate(c.channel === 'whatsapp' ? dr.content.whatsapp.templateId : dr.content.templateId)) : undefined
   const started = c.sent > 0
   const sent = c.sent
   const delivered = c.delivered
@@ -110,7 +124,7 @@ export default function CampaignReportPage() {
   steps.push({ label: popup ? 'Visitors targeted' : 'Segment size', value: fmtNum(audience) })
   steps.push({ label: popup ? 'Impressions' : 'Sent', value: fmtNum(sent), hint: drop(audience, sent, 'not sent') ?? (sent > audience ? 'across all runs' : undefined) })
   if (!popup) steps.push({ label: 'Delivered', value: fmtNum(delivered), hint: drop(sent, delivered, 'not delivered') })
-  if (!popup) steps.push({ label: 'Failed', value: fmtNum(Math.max(0, sent - delivered)), hint: sent > 0 ? fmtPct(pct(Math.max(0, sent - delivered), sent)) + ' of sent' : undefined })
+  if (!popup) steps.push({ label: 'Failed', value: fmtNum(report.stats.failed), hint: sent > 0 ? fmtPct(pct(report.stats.failed, sent)) + ' of sent' : undefined })
   if (c.channel === 'email' || c.channel === 'whatsapp') steps.push({ label: c.channel === 'whatsapp' ? 'Read' : 'Opened', value: fmtNum(opened), hint: drop(delivered, opened, c.channel === 'whatsapp' ? 'not read' : 'not opened') })
   const prev = c.channel === 'email' || c.channel === 'whatsapp' ? opened : base
   steps.push({ label: 'Clicked', value: fmtNum(clicked), hint: drop(prev, clicked, 'not clicked') })
@@ -138,18 +152,28 @@ export default function CampaignReportPage() {
     return { from: funnel[i].label, to: f.label, lost, share: pct(lost, funnel[i].value) }
   })
 
-  const snap = draftStore.get(c.id)
   const setup = {
-    smartSend: snap ? snap.draft.segment.smartSend : true,
-    goal: snap ? snap.draft.goals.goals.map((g) => g.event + (g.props.length ? ` (${g.props.map((p) => `${p.name} ${p.op} ${p.value}`).join(', ')})` : ' (any value)')).join(', ') : 'Not stored for this campaign',
-    viewDays: snap?.draft.goals.viewDays ?? 1,
-    clickDays: snap?.draft.goals.clickDays ?? 7,
-    timeZone: snap?.draft.schedule.timeZone ?? 'Asia/Karachi',
-    frequencyCap: snap?.draft.schedule.frequencyCap ?? true,
-    dnd: snap?.draft.schedule.dnd ?? true,
+    smartSend: dr ? dr.segment.smartSend : true,
+    goal: dr ? dr.goals.goals.map((g) => g.event + (g.props.length ? ` (${g.props.map((p) => `${p.name} ${p.op} ${p.value}`).join(', ')})` : ' (any value)')).join(', ') : 'Not available',
+    viewDays: dr?.goals.viewDays ?? 1,
+    clickDays: dr?.goals.clickDays ?? 7,
+    timeZone: dr?.schedule.timeZone ?? 'Asia/Karachi',
+    frequencyCap: dr?.schedule.frequencyCap ?? true,
+    dnd: dr?.schedule.dnd ?? true,
   }
-  const canPause = c.status === 'active' || c.status === 'scheduled'
-  const sendingNow = c.status === 'active'
+  const canPause = c.status === 'active' || c.status === 'scheduled' || c.status === 'sending'
+  const sendingNow = c.status === 'sending'
+  const editable = ['draft', 'pending-approval', 'scheduled'].includes(c.status)
+
+  async function act(action: 'pause' | 'resume' | 'cancel' | 'duplicate', done: string) {
+    setBusy(true)
+    const r = await campaignAction<{ id?: string; name?: string }>(c.id, action)
+    setBusy(false)
+    if (!r.ok) { toast.error(r.error); return }
+    toast.success(action === 'duplicate' ? `Duplicated as "${r.data.name}" (draft)` : done)
+    if (action === 'duplicate') router.push('/campaigns')
+    else reload()
+  }
 
   function download() {
     const rows = [
@@ -172,11 +196,11 @@ export default function CampaignReportPage() {
       </Breadcrumb>
       <PageHeader
         title={c.name}
-        description={`${typeMeta[c.type].label} campaign, created by ${c.createdBy} on ${c.createdAt}`}
+        description={`${typeMeta[c.type].label} campaign, created by ${c.createdBy} on ${fmtCreated(c.createdAt)}`}
         actions={
           <>
             <Button variant="outline" onClick={download} disabled={!started}><Download /> Download CSV</Button>
-            <Button nativeButton={false} render={<Link href={`/campaigns/new/${c.channel}?edit=${c.id}`} />}><Pencil /> Edit campaign</Button>
+            {editable && <Button nativeButton={false} render={<Link href={`/campaigns/new/${c.channel}?edit=${c.id}`} />}><Pencil /> Edit campaign</Button>}
           </>
         }
       />
@@ -186,7 +210,7 @@ export default function CampaignReportPage() {
           <div className="flex flex-wrap items-center gap-3">
             <StatusBadge status={c.status} />
             <ChannelBadge channel={c.channel} />
-            <span className="text-sm text-muted-foreground">{c.sendAt ? fmtSendAt(c.sendAt) : c.type === 'event' ? 'Sends when customers do the trigger event' : 'Not scheduled'}</span>
+            <span className="text-sm text-muted-foreground">{c.scheduleLabel || (c.type === 'event' ? 'Sends when customers do the trigger event' : 'Not scheduled')}</span>
             {sendingNow && c.type !== 'event' && (
               <div className="w-48">
                 <DataBar className="w-full" label="Share of audience sent" value={pct(c.sent, Math.max(c.audience, c.sent))} />
@@ -197,14 +221,14 @@ export default function CampaignReportPage() {
           <div className="flex flex-wrap items-center gap-2">
             {c.status === 'pending-approval' && (
               <>
-                <Button onClick={() => approveCampaign(c)}><Check /> Approve</Button>
+                <Button onClick={() => approveCampaign(c, reload)}><Check /> Approve</Button>
                 <Button variant="outline" onClick={() => setRejecting(true)}><X /> Reject</Button>
               </>
             )}
-            {canPause && <Button variant="outline" onClick={() => { campaignActions.setStatus(c.id, 'paused'); toast.success('Campaign paused. Queued messages will wait until you resume.') }}><Pause /> Pause</Button>}
-            {c.status === 'paused' && <Button variant="outline" onClick={() => { campaignActions.resume(c.id); toast.success('Campaign resumed') }}><Play /> Resume</Button>}
+            {canPause && <Button variant="outline" disabled={busy} onClick={() => act('pause', 'Campaign paused. Queued messages will wait until you resume.')}><Pause /> Pause</Button>}
+            {c.status === 'paused' && <Button variant="outline" disabled={busy} onClick={() => act('resume', 'Campaign resumed')}><Play /> Resume</Button>}
             {(canPause || c.status === 'paused') && <Button variant="destructive" onClick={() => setConfirmCancel(true)}>Cancel sending</Button>}
-            <Button variant="outline" onClick={() => { const copy = campaignActions.duplicate(c.id); toast.success(`Duplicated as "${copy?.name}" (draft)`); if (copy) router.push('/campaigns') }}><Copy /> Duplicate</Button>
+            <Button variant="outline" disabled={busy} onClick={() => act('duplicate', '')}><Copy /> Duplicate</Button>
           </div>
         </div>
       </SectionCard>
@@ -212,7 +236,7 @@ export default function CampaignReportPage() {
       {!started && (
         <Alert className="mb-6">
           <AlertTitle>No results yet</AlertTitle>
-          <AlertDescription>This campaign has not sent any messages. Numbers and charts appear after the first send.</AlertDescription>
+          <AlertDescription>{popup ? 'This pop-up has not been shown yet.' : 'This campaign has not sent any messages.'} Numbers and charts appear after the first {popup ? 'impression' : 'send'}.</AlertDescription>
         </Alert>
       )}
 
@@ -260,15 +284,15 @@ export default function CampaignReportPage() {
       </SectionCard>
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <SectionCard title="Campaign setup summary" description={snap ? undefined : 'Settings were not stored for this campaign, so the defaults are shown.'}>
+        <SectionCard title="Campaign setup summary" description={dr ? undefined : 'The saved settings could not be loaded, so defaults are shown.'}>
           <dl className="text-sm">
             {([
-              ['Segment', segment ? <span key="s"><span className="font-medium">{segment.name}</span> · <span className="tabular-nums">{fmtNum(segment.size)}</span> customers<span className="mt-1 flex flex-wrap gap-1">{segment.rules.map((r) => <Badge key={r} variant="outline">{r}</Badge>)}</span></span> : 'Unknown segment'],
+              ['Segment', segment ? <span key="s"><span className="font-medium">{segment.name}</span> · <span className="tabular-nums">{fmtNum(segment.size)}</span> customers<span className="mt-1 flex flex-wrap gap-1">{segment.rules.map((r) => <Badge key={r} variant="outline">{r}</Badge>)}</span></span> : 'No segment chosen'],
               ['Smart Send', setup.smartSend ? 'On: skips customers who recently received a message from us' : 'Off'],
               ['Goal', setup.goal],
               ['Attribution window', `${setup.viewDays} day${setup.viewDays === 1 ? '' : 's'} after view · ${setup.clickDays} day${setup.clickDays === 1 ? '' : 's'} after click`],
               ['How revenue is counted', 'Order total of each Complete Order event inside the attribution window'],
-              ['Schedule', c.sendAt ? fmtSendAt(c.sendAt) : c.type === 'event' ? 'Sent when the customer does the trigger event' : 'Not scheduled'],
+              ['Schedule', c.type === 'event' ? (c.scheduleLabel || 'Sent when the customer does the trigger event') : scheduleText(c)],
               ['Time zone', setup.timeZone],
               ['Frequency cap', setup.frequencyCap ? `On: ${RULE_DEFAULTS.capPerWeek} per week, ${RULE_DEFAULTS.capPerDay} per day` : 'Off'],
               ['Do-not-disturb', setup.dnd ? `On: ${RULE_DEFAULTS.quietFrom} to ${RULE_DEFAULTS.quietTo}` : 'Off'],
@@ -285,17 +309,17 @@ export default function CampaignReportPage() {
         </SectionCard>
       </div>
 
-      <RejectCampaignDialog campaign={rejecting ? c : null} onClose={() => setRejecting(false)} />
+      <RejectCampaignDialog campaign={rejecting ? c : null} onClose={() => setRejecting(false)} onDone={reload} />
 
       <Dialog open={confirmCancel} onOpenChange={setConfirmCancel}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Cancel this campaign?</DialogTitle>
-            <DialogDescription>Messages not yet sent will be dropped. Messages already sent are not recalled. The campaign goes back to draft so you can edit and publish it again.</DialogDescription>
+            <DialogDescription>Messages not yet sent will be dropped. Messages already sent are not recalled. A cancelled campaign cannot be restarted: duplicate it to send it again.</DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirmCancel(false)}>Keep sending</Button>
-            <Button variant="destructive" onClick={() => { campaignActions.setStatus(c.id, 'draft'); setConfirmCancel(false); toast.success('Campaign cancelled and moved to draft') }}>Cancel campaign</Button>
+            <Button variant="destructive" disabled={busy} onClick={() => { setConfirmCancel(false); void act('cancel', 'Campaign cancelled') }}>Cancel campaign</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -1,10 +1,10 @@
-import { addDays, format, parseISO } from 'date-fns'
+import { format, parseISO } from 'date-fns'
 import { ENTRY_LABEL } from './types'
-import type { JourneyRecord, JourneySettings } from './types'
+import type { JourneySettings, JourneySummary } from './types'
 
-/** The app's fixed "today". */
-export const TODAY = new Date(2026, 11, 20)
-export const TODAY_ISO = format(TODAY, 'yyyy-MM-dd')
+/** Today (browser clock, local midnight). Only read in event handlers / client-only screens, never during server render. */
+export const TODAY = new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate())
+export const todayIso = () => format(new Date(), 'yyyy-MM-dd')
 
 /** "2026-12-19" -> "19-Dec-2026" */
 export function fmtDate(d?: string): string {
@@ -45,14 +45,9 @@ export function reentryLine(s: JourneySettings): string {
   return `${a} ${b}`
 }
 
-export function nextRunOf(r: JourneyRecord): string | undefined {
-  if (r.status === 'paused') return undefined
-  if (r.nextRun) return r.nextRun
-  if (r.status === 'draft') return undefined
-  const s = r.settings
-  if (r.type === 'one-time') return `${s.oneTimeDate} ${s.oneTimeTime}`
-  if (r.type === 'periodic') return `${format(addDays(TODAY, 1), 'yyyy-MM-dd')} ${s.periodicTime}`
-  return undefined
+/** When a live scheduled journey runs next (the server computes it; event journeys have none). */
+export function nextRunOf(r: JourneySummary): string | undefined {
+  return r.status === 'active' ? r.nextRun : undefined
 }
 
 export const entryTypeLabel = (t: keyof typeof ENTRY_LABEL) => ENTRY_LABEL[t]

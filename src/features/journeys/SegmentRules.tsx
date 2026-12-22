@@ -6,20 +6,18 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { customers, events, segments } from '@/data/collections'
 import { fmtNum } from '@/lib/format'
 import { hashStr } from '@/lib/hash'
+import { useEventOptions, useJourneyOptions } from './store'
 import { Field, FieldSelect } from './ui-bits'
-import type { JourneySettings, RuleGroup, RuleRow } from './types'
+import type { JourneyOptions, JourneySettings, RuleGroup, RuleRow } from './types'
 
-const ATTRIBUTES = ['City', 'Total orders', 'Total spent', 'Last order date', 'Lifecycle stage', 'Language', 'Gender', 'COD refused orders', 'Channel consent: WhatsApp']
+const ATTRIBUTES = ['City', 'Total orders', 'Total spent', 'Days since last order', 'Lifecycle stage', 'Language', 'Gender', 'COD refused orders', 'Channel consent: WhatsApp']
 const OPS = ['is', 'is not', 'at least', 'at most', 'contains']
 const WINDOWS = [
   { value: 'ever', label: 'ever' }, { value: '7d', label: 'in the last 7 days' }, { value: '30d', label: 'in the last 30 days' },
   { value: '60d', label: 'in the last 60 days' }, { value: '90d', label: 'in the last 90 days' },
 ]
-/** Audience base: the customers on file. Zero until customers are imported. */
-const TOTAL_REACHABLE = () => customers.length
 
 let uid = 0
 const rid = () => `r${++uid}-${hashStr(String(uid)) % 1000}`
@@ -34,16 +32,20 @@ export function describeRow(r: RuleRow): string {
 }
 
 /** Audience size when it can be known exactly: everyone, or a saved segment. Custom rules have no size until the server evaluates them (null). */
-export function estimateAudience(s: JourneySettings): number | null {
-  if (s.segmentMode === 'everyone') return TOTAL_REACHABLE()
-  if (s.segmentMode === 'saved') return segments.find((x) => x.id === s.segmentId)?.size ?? 0
+export function estimateAudience(s: JourneySettings, opts: JourneyOptions | undefined): number | null {
+  if (!opts) return null
+  if (s.segmentMode === 'everyone') return opts.customers
+  if (s.segmentMode === 'saved') return opts.segments.find((x) => x.id === s.segmentId)?.size ?? 0
   return null
 }
 
 export function SegmentRules({ settings, onChange, error }: { settings: JourneySettings; onChange: (p: Partial<JourneySettings>) => void; error?: string }) {
+  const { data: opts, error: optsError, loading: optsLoading, reload } = useJourneyOptions()
+  const events = useEventOptions()
+  const segments = opts?.segments ?? []
   const groups = settings.ruleGroups
   const seg = segments.find((s) => s.id === settings.segmentId)
-  const size = estimateAudience(settings)
+  const size = estimateAudience(settings, opts)
   const setGroups = (next: RuleGroup[]) => onChange({ ruleGroups: next })
   const updateRow = (gi: number, ri: number, patch: Partial<RuleRow>) =>
     setGroups(groups.map((g, i) => (i === gi ? { ...g, rows: g.rows.map((r, j) => (j === ri ? { ...r, ...patch } : r)) } : g)))
@@ -72,14 +74,14 @@ export function SegmentRules({ settings, onChange, error }: { settings: JourneyS
       {settings.segmentMode === 'saved' && (
         <div className="space-y-3">
           <Field label="Segment" error={error}>
-            <FieldSelect value={settings.segmentId} onChange={(v) => onChange({ segmentId: v })} placeholder={segments.length ? 'Pick a segment' : 'No segments yet'} options={segments.map((s) => ({ value: s.id, label: `${s.name} (${fmtNum(s.size)})` }))} />
+            <FieldSelect value={settings.segmentId} onChange={(v) => onChange({ segmentId: v })} placeholder={optsLoading && !opts ? 'Loading segments…' : segments.length ? 'Pick a segment' : 'No segments yet'} options={segments.map((s) => ({ value: s.id, label: `${s.name} (${fmtNum(s.size)})` }))} />
           </Field>
-          {segments.length === 0 && <p className="text-sm text-muted-foreground">There are no segments yet. <Link href="/audience/segments/new" className="text-primary underline-offset-4 hover:underline">Create a segment</Link>, or choose Everyone.</p>}
+          {optsError && <p role="alert" className="text-sm text-destructive">Could not load segments: {optsError} <Button variant="link" size="sm" className="h-auto p-0" onClick={reload}>Try again</Button></p>}
+          {opts && segments.length === 0 && <p className="text-sm text-muted-foreground">There are no segments yet. <Link href="/audience/segments/new" className="text-primary underline-offset-4 hover:underline">Create a segment</Link>, or choose Everyone.</p>}
           {seg && (
             <div className="space-y-2 border-t pt-3">
-              <p className="text-sm">{seg.description}</p>
-              <div className="flex flex-wrap gap-1">{seg.rules.map((r) => <Badge key={r} variant="outline" className="h-auto whitespace-normal py-0.5">{r}</Badge>)}</div>
-              <p className="text-xs text-muted-foreground tabular-nums">Reach: WhatsApp {fmtNum(seg.reach.whatsapp)} · SMS {fmtNum(seg.reach.sms)} · Email {fmtNum(seg.reach.email)} · Push {fmtNum(seg.reach.push)}</p>
+              {seg.description && <p className="text-sm">{seg.description}</p>}
+              <p className="text-xs text-muted-foreground tabular-nums">Reach: WhatsApp {fmtNum(seg.reach.whatsapp ?? 0)} · SMS {fmtNum(seg.reach.sms ?? 0)} · Email {fmtNum(seg.reach.email ?? 0)} · Push {fmtNum(seg.reach.push ?? 0)}</p>
             </div>
           )}
         </div>
@@ -104,7 +106,7 @@ export function SegmentRules({ settings, onChange, error }: { settings: JourneyS
                         <FieldSelect aria-label="Condition type" value={r.kind} onChange={(v) => updateRow(gi, ri, { kind: v as RuleRow['kind'], subject: v === 'attr' ? ATTRIBUTES[0] : 'Complete Order' })}
                           options={[{ value: 'did', label: 'Did Event' }, { value: 'didnt', label: 'Did not do Event' }, { value: 'attr', label: 'Have Attribute' }]} />
                       </div>
-                      <div className="col-span-3"><FieldSelect aria-label={r.kind === 'attr' ? 'Attribute' : 'Event'} value={r.subject} onChange={(v) => updateRow(gi, ri, { subject: v })} options={r.kind === 'attr' ? ATTRIBUTES : events.map((e) => e.name)} /></div>
+                      <div className="col-span-3"><FieldSelect aria-label={r.kind === 'attr' ? 'Attribute' : 'Event'} value={r.subject} onChange={(v) => updateRow(gi, ri, { subject: v })} options={r.kind === 'attr' ? ATTRIBUTES : events} /></div>
                       {r.kind === 'attr' ? (
                         <>
                           <div className="col-span-2"><FieldSelect aria-label="Operator" value={r.op} onChange={(v) => updateRow(gi, ri, { op: v })} options={OPS} /></div>
@@ -135,7 +137,7 @@ export function SegmentRules({ settings, onChange, error }: { settings: JourneyS
       <div className="border-t pt-4" aria-live="polite">
         <p className="text-xs text-muted-foreground">Estimated audience</p>
         <p className="text-lg font-semibold tabular-nums">{size === null ? '–' : `${fmtNum(size)} customers`}</p>
-        {size === null && <p className="text-xs text-muted-foreground">The size of a custom rule set is worked out when the journey runs.</p>}
+        {size === null && <p className="text-xs text-muted-foreground">{opts ? 'The size of a custom rule set is worked out when the journey runs.' : 'Loading the audience size…'}</p>}
       </div>
     </div>
   )

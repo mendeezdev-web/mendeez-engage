@@ -8,7 +8,8 @@ import { SectionCard } from '@/components/app/section-card'
 import { channelMeta } from '@/components/app/channel'
 import { fmtNum, fmtRs } from '@/lib/format'
 import { RULE_DEFAULTS } from '@/data/rates'
-import { SENDER_ID, STEPS, costEstimate, getSegment, getTemplate, reachFor, scheduleLine, smsStats, typeMeta } from '../data'
+import { useCampaignOptions } from '../api'
+import { SENDER_ID, STEPS, costEstimate, getSegment, reachFor, scheduleLine, smsStats, typeMeta } from '../data'
 import { Panel, urduProps } from '../kit'
 import { WarmupPanel } from './ScheduleStep'
 import PreviewTestDialog from './PreviewTest'
@@ -25,18 +26,20 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 
 const onOff = (v: boolean) => (v ? 'On' : 'Off')
 
-export default function ReviewStep({ draft, customSegments, audience, goToStep, saved, onPublish, issues, publishing }: StepProps & {
+export default function ReviewStep({ draft, segments, audience, goToStep, saved, onPublish, issues, publishing }: StepProps & {
   saved: boolean[]
   onPublish: () => void
   issues: { step: number; message: string }[]
   publishing: boolean
 }) {
-  const segment = getSegment(draft.segment.segmentId, customSegments)
+  const { getTemplate, approvalThreshold } = useCampaignOptions()
+  const segment = getSegment(draft.segment.segmentId, segments)
   const c = draft.content
   const s = draft.schedule
   const template = getTemplate(draft.channel === 'whatsapp' ? c.whatsapp.templateId : c.templateId)
-  const needsApproval = audience > s.approvalThreshold
-  const cost = costEstimate(draft, audience)
+  const limit = Math.min(s.approvalThreshold, approvalThreshold)
+  const needsApproval = audience > limit
+  const cost = costEstimate(draft, audience, template?.folder === 'Orders')
   const sms = smsStats(c.sms.text, c.sms.optOut)
   const ChannelIcon = channelMeta[draft.channel].icon
   const unsaved = STEPS.slice(0, 4).filter((_, i) => !saved[i])
@@ -138,7 +141,7 @@ export default function ReviewStep({ draft, customSegments, audience, goToStep, 
             <Row label="Do-not-disturb">{s.dnd ? `On (${RULE_DEFAULTS.quietFrom} to ${RULE_DEFAULTS.quietTo} Pakistan time)` : 'Off'}</Row>
             <Row label="Throttling">{s.throttle ? `${fmtNum(s.throttlePerHour)} per hour` : 'Off'}</Row>
             <Row label="A/B testing">{s.abEnabled ? `${s.abVersions} versions on ${s.abSplit}% of the audience, winner by ${s.abWinner}` : 'Off'}</Row>
-            <Row label="Approval">{needsApproval ? `Needed (audience above ${fmtNum(s.approvalThreshold)})` : 'Not needed'}</Row>
+            <Row label="Approval">{needsApproval ? `Needed (audience above ${fmtNum(limit)})` : 'Not needed'}</Row>
           </dl>
         </Panel>
         {draft.channel === 'email' && <WarmupPanel audience={audience} />}
@@ -171,7 +174,7 @@ export default function ReviewStep({ draft, customSegments, audience, goToStep, 
           )}
           <PreviewTestDialog draft={draft} trigger={<Button variant="outline" className="w-full" />} />
           <Button className="w-full" size="lg" onClick={onPublish} disabled={publishing}>
-            {needsApproval ? 'Send for approval' : 'Publish campaign'}
+            {needsApproval ? 'Send for approval' : draft.type === 'event' ? 'Publish campaign' : 'Schedule campaign'}
           </Button>
           <p className="text-xs text-muted-foreground">Nothing sends until a person publishes it. Any setting can be fixed by going back to its step.</p>
         </SectionCard>

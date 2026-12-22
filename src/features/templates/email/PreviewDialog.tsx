@@ -27,7 +27,6 @@ export function PreviewDialog({ doc, open, onOpenChange, testList, setTestList }
   const [custom, setCustom] = useState<Record<string, string>>({})
   const [checked, setChecked] = useState<string[]>([testList[0]].filter(Boolean))
   const [extra, setExtra] = useState('')
-  const [sent, setSent] = useState<{ to: string[]; subject: string }[]>([])
 
   const vars = useMemo(() => {
     if (profile === 'sample') return sampleVars
@@ -56,10 +55,8 @@ export function PreviewDialog({ doc, open, onOpenChange, testList, setTestList }
     toast.success(`${addr} saved to your test list`)
   }
   const send = () => {
-    if (!checked.length) { toast.error('Add at least one email address'); return }
-    const tsubject = `[TEST] ${subject || '(no subject)'}`
-    setSent((s) => [{ to: checked, subject: tsubject }, ...s])
-    toast.success(`Test sent to ${checked.length} address${checked.length > 1 ? 'es' : ''}`, { description: `${tsubject}. Test sends are not counted in campaign reports.` })
+    // Test emails are not wired to the email provider from this screen yet: say so instead of pretending something was sent.
+    toast.error('Test emails cannot be sent from here yet', { description: 'Nothing was sent. The email provider is not connected to this screen.' })
   }
   const all = Array.from(new Set([...testList, ...checked]))
 
@@ -147,11 +144,7 @@ export function PreviewDialog({ doc, open, onOpenChange, testList, setTestList }
                 </Field>
                 <div className="rounded-md bg-muted p-2 text-xs"><span className="text-muted-foreground">Subject: </span>[TEST] {subject || '(no subject)'}</div>
                 <Button type="button" className="w-full" onClick={send} disabled={!checked.length}><Send /> Send test to <span className="tabular-nums">{checked.length || 0}</span></Button>
-                {sent.length > 0 && (
-                  <div className="space-y-1 text-xs text-muted-foreground">
-                    {sent.map((s, i) => <div key={i}>Sent to {s.to.join(', ')}</div>)}
-                  </div>
-                )}
+                <p className="text-xs text-muted-foreground">Test sending is not connected to the email provider yet. Use the preview and the checks on this screen.</p>
               </div>
             </div>
           </ScrollArea>

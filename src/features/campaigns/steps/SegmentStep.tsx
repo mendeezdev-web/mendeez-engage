@@ -1,132 +1,29 @@
 "use client"
 
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import Link from 'next/link'
-import { Plus, Search, Users, X } from 'lucide-react'
-import { toast } from 'sonner'
+import { Plus, Search, Users } from 'lucide-react'
 import { Tile } from '@/components/app/tile'
 import { EmptyState } from '@/components/app/empty-state'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { DataBar } from '@/components/app/data-bar'
 import { Switch } from '@/components/ui/switch'
-import { segments as seedSegments } from '@/data/collections'
 import { fmtNum } from '@/lib/format'
-import { TODAY_ISO } from '@/lib/dates'
-import type { Segment } from '@/data/types'
 import { cn } from '@/lib/utils'
-import { campaignActions, getSegment, reachFor, reachLabel } from '../data'
-import { Field, Panel, Setting } from '../kit'
+import { getSegment, reachFor, reachLabel } from '../data'
+import { Panel, Setting } from '../kit'
 import { channelMeta } from '@/components/app/channel'
 import type { StepProps } from './types'
-import { SimpleSelect } from '@/components/app/simple-select'
-import { hashStr } from '@/lib/hash'
 
-const RULE_KINDS = ['Did Event', 'Did not do Event', 'Have Attribute']
-const EVENT_OPTIONS = ['Complete Order', 'Added to Cart', 'Product Viewed', 'Checkout Started', 'Signed Up']
-const ATTR_OPTIONS = ['City', 'Gender', 'Language', 'Total orders', 'Total spent', 'Lifecycle stage']
-const DATE_OPTIONS = ['in the last 30 days', 'in the last 90 days', 'exactly 180 days ago', 'in the last 7 days']
+const NEW_SEGMENT = '/audience/segments/new'
 
-interface DraftRule { id: number; kind: string; field: string; date: string; value: string }
-
-function ruleText(r: DraftRule): string {
-  if (r.kind === 'Have Attribute') return `Have Attribute: ${r.field}, Value: ${r.value || 'Exists'}`
-  return `${r.kind}: ${r.field}, Date: ${r.date}`
-}
-
-/** Matching customers. Computed from the customer list, which is empty until customers are imported or synced. */
-function liveCount(_rules: DraftRule[]): number {
-  return 0
-}
-
-function CreateSegmentDialog({ onCreated }: { onCreated: (s: Segment) => void }) {
-  const [open, setOpen] = useState(false)
-  const [name, setName] = useState('')
-  const [nameError, setNameError] = useState('')
-  const [rules, setRules] = useState<DraftRule[]>([{ id: 1, kind: 'Did Event', field: 'Complete Order', date: 'in the last 90 days', value: '' }])
-  const count = useMemo(() => liveCount(rules), [rules])
-
-  function updateRule(id: number, patch: Partial<DraftRule>) {
-    setRules((rs) => rs.map((r) => (r.id === id ? { ...r, ...patch } : r)))
-  }
-  function save() {
-    if (!name.trim()) { setNameError('Segment name should not be empty.'); return }
-    if (rules.length === 0) { setNameError('Add at least one rule.'); return }
-    const seg: Segment = {
-      id: `seg-new-${hashStr(name + rules.length)}`,
-      name: name.trim(),
-      description: 'Created from the campaign wizard',
-      rules: rules.map((r, i) => (i > 0 ? `AND ${ruleText(r)}` : ruleText(r))),
-      size: count,
-      reach: { email: Math.round(count * 0.7), sms: Math.round(count * 0.97), whatsapp: Math.round(count * 0.95), push: Math.round(count * 0.03) },
-      trend: [count * 0.9, count * 0.93, count * 0.96, count],
-      updatedAt: TODAY_ISO,
-    }
-    campaignActions.addSegment(seg)
-    onCreated(seg)
-    toast.success(`Segment "${seg.name}" created`)
-    setOpen(false)
-    setName('')
-    setNameError('')
-    setRules([{ id: 1, kind: 'Did Event', field: 'Complete Order', date: 'in the last 90 days', value: '' }])
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button variant="outline" />}><Plus /> Create segment</DialogTrigger>
-      <DialogContent className="sm:max-w-xl">
-        <DialogHeader>
-          <DialogTitle>Create a segment</DialogTitle>
-          <DialogDescription>Build rules without leaving the campaign. The count is computed from your customers.</DialogDescription>
-        </DialogHeader>
-        <div className="space-y-4">
-          <Field label="Segment name" htmlFor="seg-name" error={nameError}>
-            <Input id="seg-name" value={name} onChange={(e) => { setName(e.target.value); setNameError('') }} placeholder="e.g. Lahore kurta buyers" aria-invalid={!!nameError || undefined} />
-          </Field>
-          <div className="space-y-2">
-            {rules.map((r, i) => (
-              <div key={r.id} className="flex flex-wrap items-center gap-2 rounded-md border p-2">
-                <Badge variant="secondary">{i === 0 ? 'Where' : 'AND'}</Badge>
-                <SimpleSelect aria-label="Rule type" className="w-40" value={r.kind} onChange={(v) => updateRule(r.id, { kind: v, field: v === 'Have Attribute' ? ATTR_OPTIONS[0] : EVENT_OPTIONS[0] })} options={RULE_KINDS} />
-                <SimpleSelect aria-label="Rule field" className="w-40" value={r.field} onChange={(v) => updateRule(r.id, { field: v })} options={r.kind === 'Have Attribute' ? ATTR_OPTIONS : EVENT_OPTIONS} />
-                {r.kind === 'Have Attribute' ? (
-                  <Input className="w-36" placeholder="Value (or leave: Exists)" value={r.value} onChange={(e) => updateRule(r.id, { value: e.target.value })} aria-label="Attribute value" />
-                ) : (
-                  <SimpleSelect aria-label="Rule date range" className="w-48" value={r.date} onChange={(v) => updateRule(r.id, { date: v })} options={DATE_OPTIONS} />
-                )}
-                <Button variant="ghost" size="icon" aria-label="Remove rule" onClick={() => setRules((rs) => rs.filter((x) => x.id !== r.id))}><X /></Button>
-              </div>
-            ))}
-            <Button variant="outline" onClick={() => setRules((rs) => [...rs, { id: Math.max(0, ...rs.map((x) => x.id)) + 1, kind: 'Did Event', field: 'Added to Cart', date: 'in the last 30 days', value: '' }])}>
-              <Plus /> Add rule
-            </Button>
-          </div>
-          <div className="flex items-center gap-2 rounded-md bg-muted p-3 text-sm">
-            <Users className="size-4 text-muted-foreground" aria-hidden />
-            <span>Matches <span className="font-semibold tabular-nums">{fmtNum(count)}</span> customers right now. Counts fill in once customers are imported or synced.</span>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            Need AND/OR groups or the AI builder? <Link href="/audience/segments/new" className="underline">Open the full segment builder</Link>, then come back and pick it here.
-          </p>
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-          <Button onClick={save}>Save segment</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-export default function SegmentStep({ draft, errors, patch, customSegments }: StepProps) {
+export default function SegmentStep({ draft, errors, patch, segments: all }: StepProps) {
   const [query, setQuery] = useState('')
-  const all = useMemo(() => [...customSegments, ...seedSegments], [customSegments])
   const filtered = all.filter((s) => s.name.toLowerCase().includes(query.trim().toLowerCase()))
-  const selected = getSegment(draft.segment.segmentId, customSegments)
+  const selected = getSegment(draft.segment.segmentId, all)
   const channel = draft.channel
   const reach = reachFor(selected, channel)
 
@@ -134,8 +31,8 @@ export default function SegmentStep({ draft, errors, patch, customSegments }: St
     <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
       <Panel
         title="Choose the segment to send to"
-        description="Pick an existing segment, or create a new one right here."
-        actions={<CreateSegmentDialog onCreated={(s) => patch('segment', { segmentId: s.id })} />}
+        description="Pick an existing segment, or build a new one in Audience and come back."
+        actions={<Button variant="outline" nativeButton={false} render={<Link href={NEW_SEGMENT} />}><Plus /> Create segment</Button>}
       >
         <InputGroup>
           <InputGroupAddon><Search /></InputGroupAddon>
@@ -169,7 +66,7 @@ export default function SegmentStep({ draft, errors, patch, customSegments }: St
               </Tile>
             )
           })}
-          {filtered.length === 0 && <div className="col-span-full"><EmptyState icon={Users} title={all.length === 0 ? 'No segments yet' : 'No segments match your search'} description={all.length === 0 ? 'Create a segment to choose who this campaign goes to.' : 'Clear the search to see every segment.'} action={all.length === 0 ? <CreateSegmentDialog onCreated={(s) => patch('segment', { segmentId: s.id })} /> : <Button variant="outline" onClick={() => setQuery('')}>Clear search</Button>} /></div>}
+          {filtered.length === 0 && <div className="col-span-full"><EmptyState icon={Users} title={all.length === 0 ? 'No segments yet' : 'No segments match your search'} description={all.length === 0 ? 'Create a segment to choose who this campaign goes to.' : 'Clear the search to see every segment.'} action={all.length === 0 ? <Button nativeButton={false} render={<Link href={NEW_SEGMENT} />}><Plus /> Create segment</Button> : <Button variant="outline" onClick={() => setQuery('')}>Clear search</Button>} /></div>}
         </div>
         {errors.segment && <p role="alert" className="text-sm text-destructive">{errors.segment}</p>}
       </Panel>

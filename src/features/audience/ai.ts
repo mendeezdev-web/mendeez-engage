@@ -1,16 +1,15 @@
 // Rule-based "AI" for the segment builder: a keyword interpreter that turns plain words into real rules.
-// Counts always come from evaluating the rules against the customer base (never estimated).
-import { CATEGORIES, CITIES, POOL_SIZE } from './pool'
-import { attr, computeAudience, ev, rid, ruleText } from './rules'
-import type { Audience, EventRule, Rule } from './rules'
+// It only builds rules: counts are never guessed here, the server counts the real customer base (see store.previewAudience).
+import { CITIES, attr, ev, rid, ruleText } from './rules'
+import type { EventRule, Rule } from './rules'
 import { fmtNum } from '@/lib/format'
 
-export interface Suggestion { label: string; rule: Rule; count: number }
+export interface Suggestion { label: string; rule: Rule }
 export interface AiReply {
+  /** null = nothing recognised, keep the current rules */
   rules: Rule[] | null
   steps: string[]
   text: string
-  audience: Audience
   suggestions: Suggestion[]
 }
 
@@ -43,9 +42,9 @@ function money(t: string): number | null {
 }
 
 const PREBUILT: { re: RegExp; label: string; build: () => Rule[] }[] = [
-  { re: /\bvip\b|top spenders?|biggest spenders?|highest spend/, label: 'VIP (top 10% by total spent)', build: () => [attr('spend_rank', '<=', '10')] },
-  { re: /\bat[- ]risk\b/, label: 'At risk (last order 60–120 days ago)', build: () => [ev('did', 'Complete Order', { kind: 'range', from: 60, to: 120 }), ev('didnt', 'Complete Order', within(59))] },
-  { re: /\blapsed\b/, label: 'Lapsed (no order in 120+ days)', build: () => [attr('total_orders', '>=', '1'), ev('didnt', 'Complete Order', within(120))] },
+  { re: /\bvip\b|top spenders?|biggest spenders?|highest spend/, label: 'VIP (top 10% by total spent)', build: () => [attr('spend_rank', '<=', '10'), attr('total_orders', '>=', '1')] },
+  { re: /\bat[- ]risk\b/, label: 'At risk (last order 60–120 days ago)', build: () => [attr('days_since_order', '>=', '60'), attr('days_since_order', '<=', '120')] },
+  { re: /\blapsed\b/, label: 'Lapsed (no order in 120+ days)', build: () => [attr('days_since_order', '>', '120')] },
   { re: /(signed up|sign-?ups?|subscribers?).*(\bno\b|never|without|haven'?t|not)|never bought segment/, label: 'Never bought (signed up, no order)', build: () => [ev('did', 'Signed Up'), ev('didnt', 'Complete Order')] },
   { re: /\bnew customers?\b/, label: 'New customers (first order in last 30 days)', build: () => [attr('first_order', 'within', '30')] },
   { re: /repeat (buyers?|customers?)|loyal/, label: 'Repeat buyers (2+ orders)', build: () => [attr('total_orders', '>=', '2')] },
@@ -71,7 +70,6 @@ export function interpret(input: string, current: Rule[]): AiReply {
   const posOrder = !negOrder && /\b(ordered|bought|purchased|buyers?|orders?)\b/.test(t)
   const d = daysFrom(t)
   const orderProps = [] as EventRule['props']
-  for (const c of CATEGORIES) if (new RegExp(`\\b${c.toLowerCase()}s?\\b`).test(t) && !/view|brows|look/.test(t)) orderProps.push({ prop: 'category', op: 'is', value: c })
   if (/\bcod\b/.test(t) && !/refus|return|risk/.test(t)) orderProps.push({ prop: 'payment_method', op: 'is', value: 'COD' })
   if (/prepaid/.test(t)) orderProps.push({ prop: 'payment_method', op: 'is', value: 'Prepaid' })
   if (negOrder && !out.length) {
@@ -121,9 +119,7 @@ export function interpret(input: string, current: Rule[]): AiReply {
     }
   }
   if (/viewed|browsed|looked at|visited/.test(t)) {
-    const cat = CATEGORIES.find((c) => new RegExp(`\\b${c.toLowerCase()}s?\\b`).test(t))
-    if (cat) { out.push(ev('did', 'Product Viewed', within(d ?? 30), [{ prop: 'category', op: 'is', value: cat }])); steps.push(`Matched “viewed ${cat}” → Did Event: Product Viewed, Property: category is ${cat}`) }
-    else if (/visited|site|website/.test(t)) {
+    if (/visited|site|website/.test(t)) {
       const times2 = Number((t.match(/(\d+)\s*times/) ?? [])[1] ?? 3)
       const r = ev('did', 'Page Viewed', within(d ?? 30)); r.occurred = { op: '>=', n: times2 }
       out.push(r); steps.push(`Matched site visits → Did Event: Page Viewed ≥ ${times2} times, in the last ${d ?? 30} days`)
@@ -139,11 +135,10 @@ export function interpret(input: string, current: Rule[]): AiReply {
   if (/signed up|sign-?ups?|subscribers?/.test(t) && !PREBUILT.some((p) => p.re.test(t))) { out.push(ev('did', 'Signed Up', d ? within(d) : { kind: 'any' })); steps.push('Matched “signed up” → Did Event: Signed Up') }
 
   if (!out.length) {
-    const audience = computeAudience(current)
     return {
       rules: null, steps: [...steps, 'No rule keywords recognised'],
       text: "I couldn't turn that into rules yet. Try describing who they are and what they did, for example “customers in Karachi who ordered in the last 60 days” or “opened a WhatsApp message but never bought”.",
-      audience, suggestions: [],
+      suggestions: [],
     }
   }
 
@@ -161,22 +156,15 @@ export function interpret(input: string, current: Rule[]): AiReply {
   const merged: Rule[] = [...base, ...fresh.filter((r) => !exist.has(ruleText(r)))]
   merged.forEach((r, i) => { if (i === 0) r.join = 'and' })
 
-  const audience = computeAudience(merged)
-  steps.push(`Evaluated ${merged.length} rule${merged.length > 1 ? 's' : ''} against ${fmtNum(POOL_SIZE)} customer profiles`)
-  steps.push(`Counted ${fmtNum(audience.total)} matching customers and checked consent on each channel`)
+  steps.push(`Built ${merged.length} rule${merged.length > 1 ? 's' : ''}; the server now counts matching customers and checks consent on each channel`)
 
   const desc = merged.map((r) => ruleText(r)).join(' AND ')
-  const text = POOL_SIZE === 0
-    ? `I built this audience: ${desc}. There are no customers yet, so the count is 0. Import a CSV or connect Shopify and it will fill in.`
-    : audience.total === 0
-    ? `I built this audience: ${desc}. No customers match right now. You could loosen a rule or remove a chip.`
-    : `I built ${merged.length} rule${merged.length > 1 ? 's' : ''}: ${desc}. That matches ${fmtNum(audience.total)} customers (counted exactly from your customer data). Reachable: Email ${fmtNum(audience.reach.email)}, SMS ${fmtNum(audience.reach.sms)}, WhatsApp ${fmtNum(audience.reach.whatsapp)}.`
-  return { rules: merged, steps, text, audience, suggestions: narrowSuggestions(merged, audience.total) }
+  return { rules: merged, steps, text: `I built ${merged.length} rule${merged.length > 1 ? 's' : ''}: ${desc}.`, suggestions: narrowSuggestions(merged) }
 }
 
 const hasRule = (rules: Rule[], re: RegExp) => rules.some((r) => re.test(ruleText(r)))
 
-export function narrowSuggestions(rules: Rule[], total: number, max = 4): Suggestion[] {
+export function narrowSuggestions(rules: Rule[], max = 4): Suggestion[] {
   const cands: { label: string; rule: Rule; skip: boolean }[] = [
     { label: 'Ordered in the last 90 days', rule: ev('did', 'Complete Order', within(90)), skip: hasRule(rules, /Did Event: Complete Order.*last/) },
     { label: 'Ordered 2+ times', rule: attr('total_orders', '>=', '2'), skip: hasRule(rules, /Total orders/) },
@@ -190,14 +178,7 @@ export function narrowSuggestions(rules: Rule[], total: number, max = 4): Sugges
     { label: 'Never refused a COD order', rule: attr('cod_bad', '=', '0'), skip: hasRule(rules, /COD refused/) },
     { label: 'Opened a message in the last 30 days', rule: ev('did', 'Message Opened', within(30)), skip: hasRule(rules, /Message Opened/) },
   ]
-  const res: Suggestion[] = []
-  for (const c of cands) {
-    if (c.skip) continue
-    const count = computeAudience([...rules, { ...c.rule, id: rid(), join: 'and' }]).total
-    if (count > 0 && count < total) res.push({ label: c.label, rule: c.rule, count })
-    if (res.length >= max) break
-  }
-  return res
+  return cands.filter((c) => !c.skip).slice(0, max).map(({ label, rule }) => ({ label, rule }))
 }
 
 export function suggestName(rules: Rule[]): string {

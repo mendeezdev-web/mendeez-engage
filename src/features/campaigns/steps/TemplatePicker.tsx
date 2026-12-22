@@ -11,7 +11,8 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/in
 import { StatusBadge } from '@/components/app/status-badge'
 import type { Channel, Template } from '@/data/types'
 import { cn } from '@/lib/utils'
-import { allTemplatesFor, templateVars } from '../data'
+import { useCampaignOptions } from '../api'
+import { templateVars } from '../data'
 import { urduProps } from '../kit'
 import { TemplatePreviewBody } from '../previews'
 
@@ -27,7 +28,7 @@ export default function TemplatePicker({ channel, selectedId, onSelect, createHr
 }) {
   const [query, setQuery] = useState('')
   const [previewId, setPreviewId] = useState<string>('')
-  const all = allTemplatesFor(channel)
+  const all = useCampaignOptions().templatesFor(channel)
   const list = all.filter((t) => `${t.name} ${t.subject ?? ''} ${t.preview}`.toLowerCase().includes(query.trim().toLowerCase()))
   const preview = all.find((t) => t.id === (previewId || selectedId))
   const canSelect = (t: Template) => channel !== 'whatsapp' || t.status === 'approved'
@@ -93,7 +94,7 @@ export default function TemplatePicker({ channel, selectedId, onSelect, createHr
               <TemplatePreviewBody template={preview} channel={channel} />
               {!canSelect(preview) && (
                 <p className="text-xs text-destructive">
-                  {preview.status === 'rejected' ? 'Rejected by Meta: the template used a promotional tone in a utility category. Edit and resubmit it.' : 'Still pending approval from Meta. You can use it once it is approved.'}
+                  {preview.status === 'rejected' ? 'Rejected by Meta. Edit it in Templates and submit it again.' : 'Still pending approval from Meta. You can use it once it is approved.'}
                 </p>
               )}
               <Button className="w-full" disabled={!canSelect(preview) || preview.id === selectedId} onClick={() => onSelect(preview)}>

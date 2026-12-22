@@ -2,17 +2,19 @@
 
 // Small presentation helpers local to the template studio (library, designers, builders).
 // Composed only from shadcn primitives and theme tokens.
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
 import Link from 'next/link'
-import { Check, ShoppingBag, TriangleAlert } from 'lucide-react'
+import { Check, Loader2, ShoppingBag, TriangleAlert } from 'lucide-react'
 import { EmptyState } from '@/components/app/empty-state'
+import { ErrorState } from '@/components/app/error-state'
 import { Button } from '@/components/ui/button'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
-import { isKnownTemplate } from './store'
+import { useApiQuery } from '@/lib/api-client'
+import { isNewId, templateUrl, type TemplateChannel, type TemplateFull } from './api'
+import type { SaveInfo } from './save'
 
 const ARABIC_SCRIPT = /[\u0600-\u06FF]/
 
@@ -46,23 +48,15 @@ export function SwitchRow({ label, checked, onChange, disabled }: { label: strin
   )
 }
 
-/** Autosave indicator shown next to the editor actions. */
-export function SaveStatus({ at }: { at: string | null }) {
+/** Autosave indicator shown next to the editor actions: saving, saved at, or the error with a retry. */
+export function SaveStatus({ info, onRetry }: { info: SaveInfo; onRetry?: () => void }) {
   return (
-    <span className="flex items-center gap-1 text-xs text-muted-foreground tabular-nums" role="status">
-      {at ? <><Check className="size-3.5" aria-hidden /> Saved at {at}</> : 'Not saved yet'}
+    <span className="flex items-center gap-1 text-xs text-muted-foreground tabular-nums" role="status" aria-live="polite">
+      {info.state === 'saving' ? <><Loader2 className="size-3.5 animate-spin" aria-hidden /> Saving...</>
+        : info.state === 'error' ? <><TriangleAlert className="size-3.5 text-destructive" aria-hidden /> <span className="text-destructive">Not saved: {info.error}</span>{onRetry && <Button size="xs" variant="outline" className="ml-1" onClick={onRetry}>Retry</Button>}</>
+        : info.at ? <><Check className="size-3.5" aria-hidden /> Saved at {info.at}</>
+        : 'No changes yet'}
     </span>
-  )
-}
-
-/** Shown when a stored draft could not be read and the original design was loaded instead. */
-export function DraftWarning({ what }: { what: string }) {
-  return (
-    <Alert variant="destructive" className="mb-4">
-      <TriangleAlert />
-      <AlertTitle>Could not read your saved draft</AlertTitle>
-      <AlertDescription>The stored {what} data is damaged, most likely from an interrupted save. The original design is shown instead. Your next change will replace the damaged draft.</AlertDescription>
-    </Alert>
   )
 }
 
@@ -90,11 +84,17 @@ export function ConnectShopify({ className }: { className?: string }) {
   )
 }
 
-/** Renders the designer only for a template that exists; unknown or deleted ids get a not-found state. Reads storage after mount. */
-export function TemplateGate({ id, children }: { id: string; children: ReactNode }) {
-  const [known, setKnown] = useState<boolean | null>(null)
-  useEffect(() => { setKnown(isKnownTemplate(id)) }, [id])
-  if (known === null) return <Skeleton className="h-96 w-full" />
-  if (!known) return <EmptyState title="Template not found" description="It may have been deleted, or the link is wrong." action={<Button nativeButton={false} render={<Link href="/templates" />}>Back to templates</Button>} />
-  return <>{children}</>
+/**
+ * Loads the template a designer was opened for. A new template ("new-...") opens straight away with no row; an existing one is fetched
+ * (loading skeleton, error with retry, not-found when the id is unknown or belongs to another channel).
+ */
+export function TemplateLoader({ id, channel, children }: { id: string; channel: TemplateChannel; children: (row: TemplateFull | null) => ReactNode }) {
+  const isNew = isNewId(id)
+  const q = useApiQuery<TemplateFull>(isNew ? null : templateUrl(id))
+  const notFound = <EmptyState title="Template not found" description="It may have been deleted, or the link is wrong." action={<Button nativeButton={false} render={<Link href="/templates" />}>Back to templates</Button>} />
+  if (isNew) return <>{children(null)}</>
+  if (q.loading && !q.data) return <EditorSkeleton />
+  if (q.error) return /not found|guid/i.test(q.error) ? notFound : <ErrorState title="Could not load this template" description={q.error} onRetry={q.reload} />
+  if (!q.data || q.data.channel !== channel) return notFound
+  return <>{children(q.data)}</>
 }

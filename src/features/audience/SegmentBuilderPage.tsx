@@ -23,15 +23,16 @@ import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { ErrorState } from '@/components/app/error-state'
 import { fmtNum, fmtPct } from '@/lib/format'
-import { POOL_SIZE } from './pool'
+import type { SegmentPreview } from '@/server/admin/audience-types'
 import { RuleEditor } from './RuleEditor'
 import type { EditorSection } from './RuleEditor'
-import { computeAudience, newAttrRule, newEventRule, rid, ruleText } from './rules'
+import { newAttrRule, newEventRule, rid, ruleText } from './rules'
 import type { Rule } from './rules'
 import { interpret, narrowSuggestions, STARTER_PROMPTS, suggestName } from './ai'
 import type { AiReply, Suggestion } from './ai'
-import { saveSegment, segmentStats, useSegmentDefs } from './store'
+import { previewAudience, saveSegment, segmentStats, useSegments } from './store'
 import type { SegmentDef } from './store'
 import { exportSegmentCsv, TREND_LABELS } from './parts'
 
@@ -59,25 +60,64 @@ const greeting = (segName?: string): ChatMsg => ({
 export default function SegmentBuilderPage() {
   const params = useParams<{ id?: string }>()
   const id = params?.id
-  const defs = useSegmentDefs()
+  const segs = useSegments()
+  const defs = segs.data ?? []
   const existing = id ? defs.find((d) => d.id === id) : undefined
+  const back = <Button variant="outline" nativeButton={false} render={<Link href="/audience/segments" />}><ArrowLeft />All segments</Button>
 
+  if (segs.loading && !segs.data) {
+    return (
+      <div>
+        <PageHeader title={id ? 'Edit segment' : 'Create segment'} description="Loading…" actions={back} />
+        <div className="grid gap-4 lg:grid-cols-[minmax(320px,5fr)_7fr]" aria-busy="true">
+          <Card><CardContent className="space-y-3"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-64 w-full" /></CardContent></Card>
+          <Card><CardContent className="space-y-3"><Skeleton className="h-6 w-1/3" /><Skeleton className="h-24 w-full" /><Skeleton className="h-32 w-full" /></CardContent></Card>
+        </div>
+      </div>
+    )
+  }
+  if (!segs.data) {
+    return (
+      <div>
+        <PageHeader title={id ? 'Edit segment' : 'Create segment'} description="The saved segments could not be loaded." actions={back} />
+        <SectionCard><ErrorState title="Could not load segments" description={segs.error ?? undefined} onRetry={segs.reload} /></SectionCard>
+      </div>
+    )
+  }
   if (id && !existing) {
     return (
       <div>
-        <PageHeader title="Segment not found" description="This segment may have been deleted." actions={<Button variant="outline" nativeButton={false} render={<Link href="/audience/segments" />}><ArrowLeft />All segments</Button>} />
+        <PageHeader title="Segment not found" description="This segment may have been deleted." actions={back} />
         <SectionCard>
           <EmptyState title="Segment not found" description="No segment has this ID. Open the segment list to pick one." action={<Button nativeButton={false} render={<Link href="/audience/segments" />}>Go to segments</Button>} />
         </SectionCard>
       </div>
     )
   }
+  if (existing && existing.rules === null) return <ViewOnly def={existing} back={back} />
   return <Builder key={id ?? 'new'} existing={existing} defs={defs} />
+}
+
+/** A ready-made segment whose rules cannot be shown as a builder list: its size and reach are still real. */
+function ViewOnly({ def, back }: { def: SegmentDef; back: React.ReactNode }) {
+  return (
+    <div>
+      <PageHeader title={`Ready-made: ${def.name}`} description={def.description || 'Ready-made segment'} actions={back} />
+      <SectionCard title="Reachable audience" description="As last counted from your customer data.">
+        <p className="text-2xl font-semibold tabular-nums">{fmtNum(def.size)}</p>
+        <p className="mt-2 text-sm text-muted-foreground">Email {fmtNum(def.reach.email)} · SMS {fmtNum(def.reach.sms)} · WhatsApp {fmtNum(def.reach.whatsapp)} · Web push {fmtNum(def.reach.push)}</p>
+        <p className="mt-4 text-sm text-muted-foreground">These rules use options the builder does not show as a list, so this segment is view only.</p>
+      </SectionCard>
+    </div>
+  )
 }
 
 function Builder({ existing, defs }: { existing?: SegmentDef; defs: SegmentDef[] }) {
   const router = useRouter()
   const [hist, setHist] = useState<Hist>({ rules: existing?.rules ?? [], past: [], future: [] })
+  const [saving, setSaving] = useState(false)
+  const [audience, setAudience] = useState<{ state: 'idle' | 'loading' | 'ok' | 'error'; data?: SegmentPreview; error?: string }>({ state: 'idle' })
+  const [reloadTick, setReloadTick] = useState(0)
   const rules = hist.rules
   const [messages, setMessages] = useState<ChatMsg[]>([greeting(existing?.name)])
   const [draftText, setDraftText] = useState('')
@@ -93,9 +133,22 @@ function Builder({ existing, defs }: { existing?: SegmentDef; defs: SegmentDef[]
   const scrollRef = useRef<HTMLDivElement>(null)
 
   const resolve = (sid: string) => defs.find((d) => d.id === sid)?.name ?? sid
-  const audience = useMemo(() => computeAudience(rules), [rules, defs])
   const suggested = useMemo(() => suggestName(rules), [rules])
   const shownName = nameTouched ? name : suggested
+
+  // the server counts the audience (debounced) whenever the rules change
+  useEffect(() => {
+    if (!rules.length) { setAudience({ state: 'idle' }); return }
+    let live = true
+    setAudience((a) => ({ state: 'loading', data: a.data }))
+    const t = setTimeout(() => {
+      void previewAudience(rules).then((r) => {
+        if (!live) return
+        setAudience(r.ok ? { state: 'ok', data: r.data } : { state: 'error', error: r.error })
+      })
+    }, 500)
+    return () => { live = false; clearTimeout(t) }
+  }, [rules, reloadTick])
 
   useEffect(() => { scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }) }, [messages])
 
@@ -144,12 +197,21 @@ function Builder({ existing, defs }: { existing?: SegmentDef; defs: SegmentDef[]
     const pid = `p${messages.length}`
     setMessages((m) => [...m, { id: uid, role: 'user', text: userText }, { id: pid, role: 'ai', text: '', pending: true }])
     setBusy(true)
-    setTimeout(() => {
-      const reply = build()
-      if (reply.rules) { commit(reply.rules); setSelected(null) }
-      setMessages((m) => m.map((x) => (x.id === pid ? { id: pid, role: 'ai', text: reply.text, steps: reply.steps, count: reply.rules ? reply.audience.total : undefined, suggestions: reply.suggestions } : x)))
+    const reply = build()
+    if (reply.rules) { commit(reply.rules); setSelected(null) }
+    void (async () => {
+      let count: number | undefined
+      let text = reply.text
+      if (reply.rules) {
+        const r = await previewAudience(reply.rules)
+        if (r.ok) {
+          count = r.data.size
+          text += ` That matches ${fmtNum(r.data.size)} customer${r.data.size === 1 ? '' : 's'}${r.data.complete ? '' : ' so far'} (counted from your customer data). Reachable: Email ${fmtNum(r.data.reach.email)}, SMS ${fmtNum(r.data.reach.sms)}, WhatsApp ${fmtNum(r.data.reach.whatsapp)}.`
+        } else text += ` I could not count the audience just now: ${r.error}`
+      }
+      setMessages((m) => m.map((x) => (x.id === pid ? { id: pid, role: 'ai', text, steps: reply.steps, count, suggestions: reply.suggestions } : x)))
       setBusy(false)
-    }, 650)
+    })()
   }
   const send = (text: string) => {
     const t = text.trim()
@@ -160,38 +222,44 @@ function Builder({ existing, defs }: { existing?: SegmentDef; defs: SegmentDef[]
   const applySuggestion = (s: Suggestion) => {
     respond(`Narrow it down: ${s.label}`, () => {
       const next = [...rules, { ...s.rule, id: rid(), join: 'and' as const }]
-      const a = computeAudience(next)
       return {
-        rules: next, audience: a,
-        steps: [`Added the rule: ${ruleText(s.rule)}`, `Re-counted ${fmtNum(POOL_SIZE)} customer profiles`, `${fmtNum(a.total)} customers match all rules`],
-        text: `Done. I added “${ruleText(s.rule)}”. ${fmtNum(a.total)} customers match now (down from ${fmtNum(audience.total)}).`,
-        suggestions: narrowSuggestions(next, a.total),
+        rules: next,
+        steps: [`Added the rule: ${ruleText(s.rule)}`, 'The server re-counts the customer base with the new rule'],
+        text: `Done. I added “${ruleText(s.rule)}”.`,
+        suggestions: narrowSuggestions(next),
       }
     })
   }
 
   // ---- save
   const isCopy = !!existing?.prebuilt
-  const save = () => {
+  const save = async () => {
     const finalName = shownName.trim()
     if (!rules.length) { toast.error('Add at least one rule before saving.'); return }
     if (!finalName) { setNameError(true); toast.error('Give the segment a name.'); return }
     const dup = defs.find((d) => d.name.toLowerCase() === finalName.toLowerCase() && d.id !== existing?.id)
     if (dup) { setNameError(true); toast.error(`A segment named “${dup.name}” already exists.`); return }
     const description = rules.slice(0, 2).map((r) => ruleText(r, resolve)).join(' · ') + (rules.length > 2 ? ` · +${rules.length - 2} more` : '')
-    const saved = saveSegment({ id: existing && !existing.prebuilt ? existing.id : undefined, name: finalName, description, rules })
-    toast.success(`Saved “${saved.name}”`, { description: `${fmtNum(audience.total)} customers. It updates automatically as data changes.` })
+    setSaving(true)
+    const r = await saveSegment({ id: existing && !existing.prebuilt ? existing.id : undefined, name: finalName, description, rules })
+    setSaving(false)
+    if (!r.ok) { if (r.status === 409) setNameError(true); toast.error(r.error); return }
+    toast.success(`Saved “${r.data.name}”`, { description: `${fmtNum(r.data.size)} customers. It updates automatically as data changes.` })
     router.push('/audience/segments')
   }
 
   const stats = existing ? segmentStats(existing) : null
-  const total = audience.total
+  const pv = audience.data
+  const total = pv?.size ?? 0
+  const poolSize = pv?.profiles ?? 0
+  const counting = audience.state === 'loading'
   const reachRows = [
-    { label: 'Email', n: audience.reach.email },
-    { label: 'SMS', n: audience.reach.sms },
-    { label: 'WhatsApp', n: audience.reach.whatsapp },
-    { label: 'Web push', n: audience.reach.push },
+    { label: 'Email', n: pv?.reach.email ?? 0 },
+    { label: 'SMS', n: pv?.reach.sms ?? 0 },
+    { label: 'WhatsApp', n: pv?.reach.whatsapp ?? 0 },
+    { label: 'Web push', n: pv?.reach.push ?? 0 },
   ]
+  const shown = rules.length > 0 && !!pv
 
   return (
     <div>
@@ -201,7 +269,7 @@ function Builder({ existing, defs }: { existing?: SegmentDef; defs: SegmentDef[]
         actions={
           <>
             <Button variant="outline" nativeButton={false} render={<Link href="/audience/segments" />}><ArrowLeft />All segments</Button>
-            <Button onClick={save}>{isCopy ? 'Save as my segment' : 'Save segment'}</Button>
+            <Button onClick={() => void save()} disabled={saving}>{saving ? 'Saving…' : isCopy ? 'Save as my segment' : 'Save segment'}</Button>
           </>
         }
       />
@@ -263,7 +331,6 @@ function Builder({ existing, defs }: { existing?: SegmentDef; defs: SegmentDef[]
                 <Button variant="ghost" size="sm" onClick={() => openModifier('date')}>Date</Button>
                 <Button variant="ghost" size="sm" onClick={() => openModifier('property')}>Property</Button>
                 <Button variant="ghost" size="sm" onClick={() => openModifier('occurred')}>Occurred</Button>
-                <Button variant="ghost" size="sm" onClick={() => openModifier('time')}>Time</Button>
                 <Separator orientation="vertical" className="h-5" />
                 <Button variant="ghost" size="icon" aria-label="Undo" disabled={!hist.past.length} onClick={undo}><Undo2 /></Button>
                 <Button variant="ghost" size="icon" aria-label="Redo" disabled={!hist.future.length} onClick={redo}><Redo2 /></Button>
@@ -305,25 +372,26 @@ function Builder({ existing, defs }: { existing?: SegmentDef; defs: SegmentDef[]
           <SectionCard
             title="Reachable audience"
             description="Live count from your customer data. Only opted-in customers can be reached."
-            action={<Button variant="outline" size="sm" disabled={!rules.length} onClick={() => exportSegmentCsv(shownName || 'segment', rules)}><Download />Export CSV</Button>}
+            action={<Button variant="outline" size="sm" disabled={!existing} title={existing ? undefined : 'Save the segment first to export its members'} onClick={() => existing && void exportSegmentCsv(existing.id, existing.name)}><Download />Export CSV</Button>}
           >
             <div className="space-y-4">
               <div>
                 <p className="text-xs text-muted-foreground">Total audience</p>
-                <p className="text-2xl font-semibold tabular-nums">{rules.length ? fmtNum(total) : '—'}</p>
-                {rules.length > 0 && <p className="text-xs text-muted-foreground tabular-nums">{fmtPct(total, POOL_SIZE)} of {fmtNum(POOL_SIZE)} profiles</p>}
+                <p className="text-2xl font-semibold tabular-nums" aria-busy={counting}>{!rules.length ? '—' : shown ? `${pv && !pv.complete ? 'At least ' : ''}${fmtNum(total)}` : counting ? 'Counting…' : '—'}</p>
+                {shown && <p className={`text-xs text-muted-foreground tabular-nums ${counting ? 'opacity-60' : ''}`}>{fmtPct(total, poolSize)} of {fmtNum(poolSize)} profiles{pv && !pv.complete ? ` · counted the first ${fmtNum(pv.scanned)} profiles` : ''}</p>}
               </div>
               <div className="divide-y border-y" role="list" aria-label="Reachable customers by channel">
                 {reachRows.map((c) => (
                   <div key={c.label} role="listitem" className="grid grid-cols-[6rem_1fr_4.5rem] items-center gap-3 py-2 text-sm">
                     <span className="text-muted-foreground">{c.label}</span>
-                    <DataBar className="w-full" value={rules.length ? c.n : 0} max={total || 1} label={`${c.label}: share of the audience that is reachable`} showValue />
-                    <span className="text-right font-medium tabular-nums">{rules.length ? fmtNum(c.n) : '—'}</span>
+                    <DataBar className="w-full" value={shown ? c.n : 0} max={total || 1} label={`${c.label}: share of the audience that is reachable`} showValue />
+                    <span className="text-right font-medium tabular-nums">{shown ? fmtNum(c.n) : '—'}</span>
                   </div>
                 ))}
               </div>
-              {POOL_SIZE === 0 && <p className="text-sm text-muted-foreground">No customers yet, so every count is 0. <Link className="underline" href="/audience/upload">Import a CSV</Link> or <Link className="underline" href="/settings/store">connect Shopify</Link>.</p>}
-              {POOL_SIZE > 0 && rules.length > 0 && total === 0 && <p className="text-sm text-muted-foreground">No customers match these rules. Try removing a rule or switching And to Or.</p>}
+              {audience.state === 'error' && <ErrorState className="py-4" title="Could not count the audience" description={audience.error} onRetry={() => setReloadTick((t) => t + 1)} />}
+              {shown && poolSize === 0 && <p className="text-sm text-muted-foreground">No customers yet, so every count is 0. <Link className="underline" href="/audience/upload">Import a CSV</Link> or <Link className="underline" href="/settings/store">connect Shopify</Link>.</p>}
+              {shown && poolSize > 0 && total === 0 && !counting && <p className="text-sm text-muted-foreground">No customers match these rules. Try removing a rule or switching And to Or.</p>}
               {stats && stats.trend.length > 1 && (
                 <div className="flex items-center justify-between gap-4">
                   <div>
@@ -357,7 +425,7 @@ function Builder({ existing, defs }: { existing?: SegmentDef; defs: SegmentDef[]
                   <span className="font-medium">{d.name}</span>
                   <span className="block text-xs text-muted-foreground">{d.description}</span>
                 </span>
-                <span className="text-muted-foreground tabular-nums">{fmtNum(computeAudience(d.rules).total)}</span>
+                <span className="text-muted-foreground tabular-nums">{fmtNum(d.size)}</span>
               </Tile>
             ))}
           </div>
@@ -415,7 +483,7 @@ function Message({ m, onSuggest, onStarter, disabled }: { m: ChatMsg; onSuggest:
           <div className="flex flex-wrap gap-2">
             {m.suggestions.map((s) => (
               <Button key={s.label} variant="outline" size="sm" disabled={disabled} onClick={() => onSuggest(s)}>
-                {s.label}<span className="text-muted-foreground tabular-nums">{fmtNum(s.count)}</span>
+                {s.label}
               </Button>
             ))}
           </div>

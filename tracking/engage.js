@@ -4,6 +4,7 @@
  *
  *  Endpoints (relative to the script's own origin + /api, override with data-api="https://host/api"):
  *    POST /v1/track  GET /v1/popups  POST /v1/popup-events  POST /v1/forms/submit  POST /v1/push/subscribe
+ *    GET /v1/livechat/config  POST /v1/livechat/start-or-send  GET /v1/livechat/messages   (live chat widget; off unless LIVECHAT_ENABLED=true on the server)
  *  Bodies are sent as text/plain (JSON string) so the browser never needs a CORS pre-flight, using
  *  navigator.sendBeacon when the page is closing and fetch({keepalive:true}) otherwise.
  *  Every visitor gets a random anonymous id (localStorage, 1st-party). When identify() is called (form, login, pop-up)
@@ -162,11 +163,12 @@
     box.style.cssText = 'position:fixed;z-index:2147483000;background:#fff;box-shadow:0 8px 40px rgba(0,0,0,.25);' + pos;
     box.innerHTML = '<button aria-label="Close" data-x style="position:absolute;top:6px;right:10px;border:0;background:none;font-size:22px;cursor:pointer">&times;</button>' + (p.html || '');
     d.body.appendChild(box);
+    d.dispatchEvent(new CustomEvent('engage:popup', { detail: { box: box, open: true } }));
     st.shown++; st.last = Date.now(); set(k, JSON.stringify(st)); set(k + '_s', '1', ss);
     var ev = function (type) { send('/v1/popup-events', { key: KEY, anonymous_id: anon, events: [{ campaign_id: p.id, type: type, url: location.href }] }, true); };
     ev('impression');
     box.addEventListener('click', function (e) {
-      if (e.target.hasAttribute('data-x')) { st.closed++; set(k, JSON.stringify(st)); box.remove(); ev('close'); }
+      if (e.target.hasAttribute('data-x')) { st.closed++; set(k, JSON.stringify(st)); box.remove(); d.dispatchEvent(new CustomEvent('engage:popup', { detail: { box: box, open: false } })); ev('close'); }
       else if (e.target.closest('a,button[data-cta]')) ev('click');
     });
     var form = box.querySelector('[data-engage-form]');
@@ -181,9 +183,113 @@
         }).catch(function () {});
     });
   }
+
+  // ---- live chat widget (only when the server says it is switched on; nothing is added to the page otherwise)
+  // Shadow DOM keeps the store theme's CSS out. Accessible: labelled launcher button, dialog with focus management, Escape closes,
+  // polite live region for new messages, dir="auto" on every message (Urdu / RTL), no animation under prefers-reduced-motion.
+  function chatWidget() {
+    var CHAT_MAX = 1000, host = null, root, btn, dot, panel, logEl, form, ta, details, errEl, sendBtn, open = false, poll = null, last = null;
+    var seen = {}, mine = {}, started = get('_mdz_chat') === '1', unseen = false, popups = [];
+    var CSS = ':host{all:initial}*{box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Nastaliq Urdu",sans-serif}' +
+      '.btn{position:fixed;right:16px;bottom:16px;z-index:2147482000;width:56px;height:56px;border-radius:50%;border:0;background:#2558c7;color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(15,23,42,.3)}' +
+      '.btn:hover{background:#1f4ba8}.btn:focus-visible,.x:focus-visible,.send:focus-visible,textarea:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #93b4f5;outline-offset:2px}' +
+      '.dot{position:absolute;top:6px;right:6px;width:12px;height:12px;border-radius:50%;background:#dc2626;border:2px solid #fff}.dot[hidden]{display:none}' +
+      '.panel{position:fixed;right:16px;bottom:84px;z-index:2147482000;width:340px;max-width:calc(100vw - 32px);height:460px;max-height:calc(100vh - 110px);background:#fff;color:#0f172a;border:1px solid #cbd5e1;border-radius:12px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 8px 30px rgba(15,23,42,.25)}.panel[hidden]{display:none}' +
+      '.hd{background:#2558c7;color:#fff;padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:8px}.hd strong{font-size:15px}.hd small{display:block;font-size:12px;opacity:.9}' +
+      '.x{background:transparent;border:0;color:#fff;font-size:24px;line-height:1;cursor:pointer;padding:2px 8px;border-radius:6px}.x:hover{background:rgba(255,255,255,.18)}' +
+      '.log{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px;background:#f8fafc}' +
+      '.m{max-width:82%;padding:8px 11px;border-radius:12px;font-size:14px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}.m.v{align-self:flex-end;background:#2558c7;color:#fff;border-bottom-right-radius:4px}.m.a{align-self:flex-start;background:#e2e8f0;color:#0f172a;border-bottom-left-radius:4px}.m.f{opacity:.65}' +
+      '.hint{font-size:13px;color:#475569;text-align:center;padding:6px 4px}' +
+      'form{border-top:1px solid #cbd5e1;padding:10px;background:#fff;display:flex;flex-direction:column;gap:8px}details{font-size:13px;color:#334155}summary{cursor:pointer}' +
+      'details input{width:100%;margin-top:6px;padding:7px 9px;border:1px solid #94a3b8;border-radius:8px;font-size:14px}.row{display:flex;gap:8px;align-items:flex-end}' +
+      'textarea{flex:1;resize:none;height:44px;padding:8px 10px;border:1px solid #94a3b8;border-radius:8px;font-size:14px;color:#0f172a;background:#fff}' +
+      '.send{background:#2558c7;color:#fff;border:0;border-radius:8px;padding:0 14px;height:44px;font-size:14px;cursor:pointer}.send:hover{background:#1f4ba8}.send[disabled]{opacity:.6;cursor:default}' +
+      '.err{font-size:12px;color:#b91c1c;min-height:0}.err:empty{display:none}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}' +
+      '@media (prefers-reduced-motion:no-preference){.btn{transition:background-color .15s}.m{animation:in .15s ease-out}@keyframes in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}}' +
+      '@media (max-width:480px){.panel{right:8px;left:8px;width:auto;max-width:none;bottom:80px}}';
+    function el(tag, cls, text) { var n = d.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; }
+    function mount() {
+      if (host) return;
+      host = el('div'); root = host.attachShadow({ mode: 'open' });
+      var st = el('style'); st.textContent = CSS; root.appendChild(st);
+      btn = el('button', 'btn'); btn.type = 'button'; btn.setAttribute('aria-label', 'Chat with us'); btn.setAttribute('aria-expanded', 'false'); btn.setAttribute('aria-controls', 'mdz-chat-panel');
+      btn.innerHTML = '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
+      dot = el('span', 'dot'); dot.hidden = true; btn.appendChild(dot);
+      panel = el('div', 'panel'); panel.id = 'mdz-chat-panel'; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'Chat with us'); panel.hidden = true;
+      var hd = el('div', 'hd'), t = el('div'); t.appendChild(el('strong', '', 'Chat with us')); t.appendChild(el('small', '', 'We usually reply within a few minutes'));
+      var x = el('button', 'x', '\u00d7'); x.type = 'button'; x.setAttribute('aria-label', 'Close chat');
+      hd.appendChild(t); hd.appendChild(x);
+      logEl = el('div', 'log'); logEl.setAttribute('role', 'log'); logEl.setAttribute('aria-live', 'polite'); logEl.setAttribute('aria-label', 'Chat messages');
+      form = el('form'); form.setAttribute('aria-label', 'Send a message');
+      details = el('details'); details.appendChild(el('summary', '', 'Your details (optional)'));
+      [['name', 'Name', 'text', 'name'], ['phone', 'Phone number', 'tel', 'tel'], ['email', 'Email', 'email', 'email']].forEach(function (f) {
+        var i = el('input'); i.name = f[0]; i.type = f[2]; i.placeholder = f[1]; i.autocomplete = f[3]; i.maxLength = f[0] === 'email' ? 320 : 100; i.setAttribute('aria-label', f[1]); details.appendChild(i);
+      });
+      var row = el('div', 'row'); ta = el('textarea'); ta.setAttribute('aria-label', 'Your message'); ta.setAttribute('dir', 'auto'); ta.maxLength = CHAT_MAX; ta.placeholder = 'Type your message';
+      sendBtn = el('button', 'send', 'Send'); sendBtn.type = 'submit';
+      row.appendChild(ta); row.appendChild(sendBtn);
+      errEl = el('div', 'err'); errEl.setAttribute('role', 'alert');
+      form.appendChild(details); form.appendChild(row); form.appendChild(errEl);
+      panel.appendChild(hd); panel.appendChild(logEl); panel.appendChild(form);
+      root.appendChild(btn); root.appendChild(panel); d.body.appendChild(host);
+      btn.addEventListener('click', function () { toggle(!open); });
+      x.addEventListener('click', function () { toggle(false); });
+      panel.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.stopPropagation(); toggle(false); } });
+      ta.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit ? form.requestSubmit() : sendMsg(); } });
+      form.addEventListener('submit', function (e) { e.preventDefault(); sendMsg(); });
+      if (started) details.hidden = true;
+      logEl.appendChild(el('p', 'hint', 'Hi! Ask us anything about your order or our products.'));
+      d.addEventListener('engage:popup', function (e) { var b = e.detail && e.detail.box; if (!b) return; popups = popups.filter(function (p) { return p !== b; }); if (e.detail.open) popups.push(b); avoid(); });
+      w.addEventListener('resize', avoid);
+      if (started) startPolling();
+    }
+    // keep clear of a visible pop-up in the bottom-right corner: the launcher (and panel) move up above it
+    function avoid() {
+      var lift = 0;
+      popups.forEach(function (b) { if (!b.isConnected) return; var r = b.getBoundingClientRect(); if (r.width && r.right > w.innerWidth - 80 && r.bottom > w.innerHeight - 80 && r.top > 0 && r.height < w.innerHeight * 0.6) lift = Math.max(lift, w.innerHeight - r.top + 12); });
+      btn.style.bottom = (16 + lift) + 'px'; panel.style.bottom = (84 + lift) + 'px';
+    }
+    function bubble(m) {
+      if (seen[m.id]) return; seen[m.id] = 1;
+      if (m.cid && mine[m.cid]) { mine[m.cid].classList.remove('f'); delete mine[m.cid]; last = m.at; return; }
+      var b = el('div', 'm ' + (m.from === 'agent' ? 'a' : 'v'), m.text); b.setAttribute('dir', 'auto');
+      if (m.from === 'agent' && !open) { unseen = true; dot.hidden = false; }
+      logEl.appendChild(b); logEl.scrollTop = logEl.scrollHeight; last = m.at;
+    }
+    function fetchMsgs() {
+      if (d.visibilityState === 'hidden') return;
+      var u = API + '/v1/livechat/messages?key=' + encodeURIComponent(KEY) + '&anon=' + encodeURIComponent(anon) + (last ? '&since=' + encodeURIComponent(last) : '');
+      fetch(u, { credentials: 'omit' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) { if (j && j.messages) { var h = logEl.querySelector('.hint'); if (h && j.messages.length) h.remove(); j.messages.forEach(bubble); } }).catch(function () {});
+    }
+    // 5 s while the chat is open, 30 s in the background (only to show the "new reply" dot)
+    function startPolling() { stopPolling(); fetchMsgs(); poll = setInterval(fetchMsgs, open ? 5000 : 30000); }
+    function stopPolling() { if (poll) { clearInterval(poll); poll = null; } }
+    function toggle(v) {
+      open = v; panel.hidden = !v; btn.setAttribute('aria-expanded', v ? 'true' : 'false');
+      if (v) { unseen = false; dot.hidden = true; if (started) startPolling(); avoid(); setTimeout(function () { (started || !details.open ? ta : details.querySelector('input')).focus(); }, 0); }
+      else { if (started) startPolling(); btn.focus(); }
+    }
+    function sendMsg() {
+      var text = ta.value.trim(); if (!text || sendBtn.disabled) return;
+      var cid = rid(), body = { key: KEY, anonymous_id: anon, text: text, client_id: cid, page_url: location.href };
+      if (!started) ['name', 'phone', 'email'].forEach(function (k) { var v = details.querySelector('[name=' + k + ']').value.trim(); if (v) body[k] = v; });
+      var b = el('div', 'm v f', text); b.setAttribute('dir', 'auto'); logEl.appendChild(b); logEl.scrollTop = logEl.scrollHeight;
+      var h = logEl.querySelector('.hint'); if (h) h.remove();
+      mine[cid] = b; ta.value = ''; errEl.textContent = ''; sendBtn.disabled = true;
+      fetch(API + '/v1/livechat/start-or-send', { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(body) })
+        .then(function (r) { sendBtn.disabled = false; if (r.ok) { b.classList.remove('f'); if (!started) { started = true; set('_mdz_chat', '1'); details.hidden = true; startPolling(); } return; } throw new Error(String(r.status)); })
+        .catch(function (e) { sendBtn.disabled = false; b.remove(); delete mine[cid]; ta.value = text; errEl.textContent = e && e.message === '429' ? 'Please wait a moment before sending again.' : 'Could not send your message. Please try again.'; });
+    }
+    mount();
+    return { open: function () { toggle(true); } };
+  }
+  var chat = null;
+  idle(function () {
+    fetch(API + '/v1/livechat/config?key=' + encodeURIComponent(KEY), { credentials: 'omit' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) { if (j && j.enabled) chat = chatWidget(); }).catch(function () {});
+  });
   set('_mdz_seen', '1');
 
   w.addEventListener('pagehide', function () { flush(true); });
   d.addEventListener('visibilitychange', function () { if (d.visibilityState === 'hidden') flush(true); });
-  w.engage = { _loaded: true, track: track, identify: identify, registerPush: function (token) { send('/v1/push/subscribe', { key: KEY, anonymous_id: anon, token: token, browser: navigator.userAgent.slice(0, 60), device: device }); } };
+  w.engage = { _loaded: true, track: track, identify: identify, openChat: function () { if (chat) chat.open(); }, registerPush: function (token) { send('/v1/push/subscribe', { key: KEY, anonymous_id: anon, token: token, browser: navigator.userAgent.slice(0, 60), device: device }); } };
 })(window, document);

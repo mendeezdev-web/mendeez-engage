@@ -2,6 +2,9 @@
 
 import { useState } from 'react'
 import { toast } from 'sonner'
+import { api, useApiQuery, withQuery } from '@/lib/api-client'
+import { ErrorState } from '@/components/app/error-state'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Download, Plus, Trash2, Upload, X } from 'lucide-react'
 import { EmptyState } from '@/components/app/empty-state'
 import { Logo } from '@/components/app/logo'
@@ -13,7 +16,8 @@ import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
 import { fmtNum } from '@/lib/format'
-import { FieldRow, SettingCard } from './shared'
+import { FieldRow, GroupGate, SaveBar, SettingCard } from './shared'
+import { useSettingsGroup } from './useSettingsGroup'
 import { SimpleSelect } from '@/components/app/simple-select'
 
 function ChipInput({ label, values, onChange, placeholder }: { label: string; values: string[]; onChange: (v: string[]) => void; placeholder: string }) {
@@ -43,176 +47,206 @@ function ChipInput({ label, values, onChange, placeholder }: { label: string; va
   )
 }
 
+interface BrandValue { colors: { primary: string; accent: string; background: string; text: string }; heading_font: string; body_font: string; email_header: string; email_footer: string }
+interface GuideValue { tone: string; emoji_policy: string; use: string[]; avoid: string[]; max_discount_percent: number; guidance: string }
+
+const baseFonts = ['Inter', 'Playfair Display', 'Poppins', 'Lora', 'Noto Nastaliq Urdu', 'Roboto']
+const hexOk = (v: string) => /^#[0-9a-fA-F]{6}$/.test(v)
+
 export function BrandSection() {
-  const [colors, setColors] = useState({ primary: '#1f2937', accent: '#b45309', background: '#ffffff', text: '#111827' })
-  const [headingFont, setHeadingFont] = useState('Playfair Display')
-  const [bodyFont, setBodyFont] = useState('Inter')
-  const [logoName] = useState('')
-  const [header, setHeader] = useState('Mendeez')
-  const [footer, setFooter] = useState('Mendeez, Lahore, Pakistan. You are receiving this because you opted in.')
-  const [tone, setTone] = useState('friendly')
-  const [use, setUse] = useState(['new arrivals', 'limited time', 'crafted'])
-  const [avoid, setAvoid] = useState(['cheap', 'guaranteed', 'act now'])
-  const [emoji, setEmoji] = useState('light')
-  const [maxDiscount, setMaxDiscount] = useState('20')
-  const [guide, setGuide] = useState('Speak like a helpful shop assistant. Short sentences. Use the customer first name. Mix English with light Roman Urdu where natural. Never promise delivery dates that are not in the order system.')
-
-  const fonts = ['Inter', 'Playfair Display', 'Poppins', 'Lora', 'Noto Nastaliq Urdu', 'Roboto'].map((f) => ({ value: f, label: f }))
-  const pct = Number(maxDiscount)
-
-  function save() {
-    if (!pct || pct < 1 || pct > 90) { toast.error('Discount limit must be between 1 and 90'); return }
-    toast.success('Brand settings saved')
-  }
+  const brand = useSettingsGroup<BrandValue>('brand', { label: 'Brand settings', validate: (b) => (Object.values(b.colors).every(hexOk) ? null : 'Colours must be hex values like #1f2937') })
+  const guide = useSettingsGroup<GuideValue>('brand-guide', { label: 'AI brand guide', validate: (g) => (Number.isInteger(g.max_discount_percent) && g.max_discount_percent >= 1 && g.max_discount_percent <= 90 ? null : 'Discount limit must be a whole number between 1 and 90') })
 
   return (
-    <div className="space-y-6">
-      <SettingCard title="Logo, colours and fonts" description="Used by the email and pop-up designers." onSave={save}>
-        <div className="flex flex-wrap items-center justify-between gap-4 border-y py-3">
-          <div className="flex items-center gap-4">
-            <Logo height={20} />
-            <div>
-              <p className="text-sm font-medium">{logoName || 'No logo uploaded'}</p>
-              <p className="text-xs text-muted-foreground">SVG or PNG, at least 400px wide</p>
-            </div>
-          </div>
-          <Button variant="outline" onClick={() => { toast.info('Logo upload becomes available once file storage is connected') }}><Upload /> Replace</Button>
-        </div>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {(Object.keys(colors) as (keyof typeof colors)[]).map((k) => (
-            <FieldRow key={k} label={k[0].toUpperCase() + k.slice(1) + ' colour'} htmlFor={`c-${k}`}>
-              <div className="flex items-center gap-2">
-                <Input id={`c-${k}`} type="color" className="size-9 shrink-0 cursor-pointer p-0.5" value={colors[k]} onChange={(e) => setColors({ ...colors, [k]: e.target.value })} />
-                <Input aria-label={`${k} colour hex`} value={colors[k]} onChange={(e) => setColors({ ...colors, [k]: e.target.value })} className="num" />
-              </div>
-            </FieldRow>
-          ))}
-        </div>
-        <div className="grid gap-4 md:grid-cols-2">
-          <FieldRow label="Heading font"><SimpleSelect value={headingFont} onChange={setHeadingFont} options={fonts} /></FieldRow>
-          <FieldRow label="Body font"><SimpleSelect value={bodyFont} onChange={setBodyFont} options={fonts} /></FieldRow>
-        </div>
-        <div className="rounded-md border p-4" style={{ background: colors.background, color: colors.text }}>
-          <p className="text-lg font-semibold" style={{ fontFamily: headingFont }}>Headline preview</p>
-          <p className="mt-1 text-sm" style={{ fontFamily: bodyFont }}>Body text preview in your brand fonts.</p>
-          <span className="mt-3 inline-block rounded-md px-3 py-1.5 text-sm" style={{ background: colors.primary, color: colors.background }}>Shop now</span>
-          <span className="ml-2 text-sm font-medium" style={{ color: colors.accent }}>Offer text</span>
-        </div>
-      </SettingCard>
+    <div className="space-y-10">
+      <div className="space-y-6">
+        <GroupGate form={brand}>
+          {(b) => {
+            const fonts = [...new Set([...baseFonts, b.heading_font, b.body_font])].map((f) => ({ value: f, label: f }))
+            return (
+              <>
+                <SettingCard title="Logo, colours and fonts" description="Used by the email and pop-up designers.">
+                  <div className="flex flex-wrap items-center justify-between gap-4 border-y py-3">
+                    <div className="flex items-center gap-4">
+                      <Logo height={20} />
+                      <div>
+                        <p className="text-sm font-medium">Mendeez logo</p>
+                        <p className="text-xs text-muted-foreground">SVG or PNG, at least 400px wide</p>
+                      </div>
+                    </div>
+                    <Button variant="outline" onClick={() => { toast.info('Logo upload becomes available once file storage is connected') }}><Upload /> Replace</Button>
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                    {(Object.keys(b.colors) as (keyof BrandValue['colors'])[]).map((k) => (
+                      <FieldRow key={k} label={k[0].toUpperCase() + k.slice(1) + ' colour'} htmlFor={`c-${k}`} error={hexOk(b.colors[k]) ? undefined : 'Use a hex value like #1f2937'}>
+                        <div className="flex items-center gap-2">
+                          <Input id={`c-${k}`} type="color" className="size-9 shrink-0 cursor-pointer p-0.5" value={hexOk(b.colors[k]) ? b.colors[k] : '#000000'} onChange={(e) => brand.set((d) => ({ ...d, colors: { ...d.colors, [k]: e.target.value } }))} />
+                          <Input aria-label={`${k} colour hex`} value={b.colors[k]} onChange={(e) => brand.set((d) => ({ ...d, colors: { ...d.colors, [k]: e.target.value } }))} className="num" />
+                        </div>
+                      </FieldRow>
+                    ))}
+                  </div>
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <FieldRow label="Heading font"><SimpleSelect value={b.heading_font} onChange={(v) => brand.set((d) => ({ ...d, heading_font: v }))} options={fonts} /></FieldRow>
+                    <FieldRow label="Body font"><SimpleSelect value={b.body_font} onChange={(v) => brand.set((d) => ({ ...d, body_font: v }))} options={fonts} /></FieldRow>
+                  </div>
+                  <div className="rounded-md border p-4" style={{ background: hexOk(b.colors.background) ? b.colors.background : undefined, color: hexOk(b.colors.text) ? b.colors.text : undefined }}>
+                    <p className="text-lg font-semibold" style={{ fontFamily: b.heading_font }}>Headline preview</p>
+                    <p className="mt-1 text-sm" style={{ fontFamily: b.body_font }}>Body text preview in your brand fonts.</p>
+                    <span className="mt-3 inline-block rounded-md px-3 py-1.5 text-sm" style={{ background: hexOk(b.colors.primary) ? b.colors.primary : undefined, color: hexOk(b.colors.background) ? b.colors.background : undefined }}>Shop now</span>
+                    <span className="ml-2 text-sm font-medium" style={{ color: hexOk(b.colors.accent) ? b.colors.accent : undefined }}>Offer text</span>
+                  </div>
+                </SettingCard>
 
-      <SettingCard title="Email header and footer" description="Saved as reusable blocks in the email designer. The unsubscribe link in the footer cannot be removed." onSave={save}>
-        <FieldRow label="Header text" htmlFor="eh"><Input id="eh" value={header} onChange={(e) => setHeader(e.target.value)} /></FieldRow>
-        <FieldRow label="Footer text" htmlFor="ef"><Textarea id="ef" rows={2} value={footer} onChange={(e) => setFooter(e.target.value)} /></FieldRow>
-      </SettingCard>
+                <SettingCard title="Email header and footer" description="Saved as reusable blocks in the email designer. The unsubscribe link in the footer cannot be removed.">
+                  <FieldRow label="Header text" htmlFor="eh"><Input id="eh" value={b.email_header} onChange={(e) => brand.set((d) => ({ ...d, email_header: e.target.value }))} /></FieldRow>
+                  <FieldRow label="Footer text" htmlFor="ef"><Textarea id="ef" rows={2} value={b.email_footer} onChange={(e) => brand.set((d) => ({ ...d, email_footer: e.target.value }))} /></FieldRow>
+                </SettingCard>
+                <SaveBar form={brand} />
+              </>
+            )
+          }}
+        </GroupGate>
+      </div>
 
-      <SettingCard title="AI brand guide" description="The AI assistant must follow this guide for every draft. It cannot invent discounts, prices or products." onSave={save}>
-        <div className="grid gap-4 md:grid-cols-2">
-          <FieldRow label="Tone of voice">
-            <SimpleSelect value={tone} onChange={setTone} options={[{ value: 'friendly', label: 'Friendly and warm' }, { value: 'premium', label: 'Premium and refined' }, { value: 'playful', label: 'Playful' }, { value: 'direct', label: 'Direct and concise' }]} />
-          </FieldRow>
-          <FieldRow label="Emoji policy">
-            <SimpleSelect value={emoji} onChange={setEmoji} options={[{ value: 'none', label: 'No emojis' }, { value: 'light', label: 'Light (max 1 per message)' }, { value: 'free', label: 'Free use' }]} />
-          </FieldRow>
-        </div>
-        <ChipInput label="Words to use" values={use} onChange={setUse} placeholder="Add a word or phrase and press Enter" />
-        <ChipInput label="Words to avoid" values={avoid} onChange={setAvoid} placeholder="Add a word or phrase and press Enter" />
-        <FieldRow label="Discount limit for AI drafts (%)" htmlFor="ai-disc" hint="The AI will never propose a discount above this." error={!pct || pct > 90 ? 'Enter a value between 1 and 90' : undefined}>
-          <Input id="ai-disc" type="number" className="max-w-40" value={maxDiscount} onChange={(e) => setMaxDiscount(e.target.value)} />
-        </FieldRow>
-        <FieldRow label="Extra guidance" htmlFor="guide"><Textarea id="guide" rows={4} value={guide} onChange={(e) => setGuide(e.target.value)} /></FieldRow>
-      </SettingCard>
+      <div className="space-y-6">
+        <GroupGate form={guide}>
+          {(g) => {
+            const pct = g.max_discount_percent
+            return (
+              <>
+                <SettingCard title="AI brand guide" description="The AI assistant must follow this guide for every draft. It cannot invent discounts, prices or products.">
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <FieldRow label="Tone of voice" htmlFor="ai-tone" hint="For example: warm, concise, a little playful."><Input id="ai-tone" value={g.tone} onChange={(e) => guide.set((d) => ({ ...d, tone: e.target.value }))} /></FieldRow>
+                    <FieldRow label="Emoji policy" htmlFor="ai-emoji" hint="For example: max one per message."><Input id="ai-emoji" value={g.emoji_policy} onChange={(e) => guide.set((d) => ({ ...d, emoji_policy: e.target.value }))} /></FieldRow>
+                  </div>
+                  <ChipInput label="Words to use" values={g.use} onChange={(v) => guide.set((d) => ({ ...d, use: v }))} placeholder="Add a word or phrase and press Enter" />
+                  <ChipInput label="Words to avoid" values={g.avoid} onChange={(v) => guide.set((d) => ({ ...d, avoid: v }))} placeholder="Add a word or phrase and press Enter" />
+                  <FieldRow label="Discount limit for AI drafts (%)" htmlFor="ai-disc" hint="The AI will never propose a discount above this." error={!pct || pct > 90 ? 'Enter a value between 1 and 90' : undefined}>
+                    <Input id="ai-disc" type="number" className="max-w-40" value={pct} onChange={(e) => guide.set((d) => ({ ...d, max_discount_percent: Number(e.target.value) }))} />
+                  </FieldRow>
+                  <FieldRow label="Extra guidance" htmlFor="guide"><Textarea id="guide" rows={4} value={g.guidance} onChange={(e) => guide.set((d) => ({ ...d, guidance: e.target.value }))} /></FieldRow>
+                </SettingCard>
+                <SaveBar form={guide} />
+              </>
+            )
+          }}
+        </GroupGate>
+      </div>
     </div>
   )
 }
 
-interface Suppressed { id: string; value: string; kind: 'Phone' | 'Email'; reason: string; added: string }
+interface ConsentValue { sources: Record<'checkout' | 'popup' | 'whatsapp' | 'outlet' | 'csv', boolean>; unsubscribe: { heading: string; message: string; stop_line: string } }
+const sourceLabels: Record<keyof ConsentValue['sources'], string> = {
+  checkout: 'Checkout checkbox', popup: 'Pop-up sign-up form', whatsapp: 'WhatsApp reply (YES / START)', outlet: 'Outlet sign-up (GTECH)', csv: 'CSV upload (with declared source)',
+}
+
+interface Suppressed { id: string; value: string; type: 'phone' | 'email'; reason: string; at: string }
+const reasonLabel: Record<string, string> = { manual: 'Manual', hard_bounce: 'Hard bounce', complaint: 'Spam complaint', invalid_number: 'Invalid number', legal: 'Legal', upload: 'CSV upload', opt_out: 'Opted out' }
+const showValue = (x: Suppressed) => (x.type === 'phone' ? x.value.replace(/^\+92(\d{3})(\d{7})$/, '+92 $1 $2') : x.value)
 
 export function ConsentSection() {
-  const [sources, setSources] = useState([
-    { id: 'checkout', label: 'Checkout checkbox', on: true },
-    { id: 'popup', label: 'Pop-up sign-up form', on: true },
-    { id: 'whatsapp', label: 'WhatsApp reply (YES / START)', on: true },
-    { id: 'outlet', label: 'Outlet sign-up (GTECH)', on: true },
-    { id: 'csv', label: 'CSV upload (with declared source)', on: false },
-  ])
-  const [subject, setSubject] = useState('You have been unsubscribed')
-  const [body, setBody] = useState('You will no longer receive marketing emails from Mendeez. You will still get order updates for any orders you place.')
-  const [stopText, setStopText] = useState('Reply STOP to unsubscribe')
-  const [list, setList] = useState<Suppressed[]>([])
-  const [entry, setEntry] = useState('')
-  const [entryError, setEntryError] = useState<string>()
-  const [q, setQ] = useState('')
-
-  function addEntry() {
-    const v = entry.trim()
-    const isEmail = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)
-    const digits = v.replace(/\D/g, '')
-    const isPhone = /^(\+?92|0)?3\d{9}$/.test(digits)
-    if (!v) { setEntryError('Enter a phone number or email'); return }
-    if (!isEmail && !isPhone) { setEntryError('Enter a valid email or a Pakistani mobile number (03xx xxxxxxx)'); return }
-    const norm = isEmail ? v.toLowerCase() : `+92 ${digits.slice(-10, -7)} ${digits.slice(-7)}`
-    if (list.some((x) => x.value === norm)) { setEntryError('Already on the suppression list'); return }
-    setList((l) => [{ id: `x${Date.now()}`, value: norm, kind: isEmail ? 'Email' : 'Phone', reason: 'Manual', added: new Date().toISOString().slice(0, 10) }, ...l])
-    setEntry('')
-    setEntryError(undefined)
-    toast.success('Added to suppression list. Takes effect immediately.')
-  }
-
-  const shown = list.filter((x) => x.value.toLowerCase().includes(q.toLowerCase()))
+  const form = useSettingsGroup<ConsentValue>('consent', { label: 'Consent settings', validate: (c) => (c.unsubscribe.heading.trim() && c.unsubscribe.message.trim() && c.unsubscribe.stop_line.trim() ? null : 'Heading, message and opt-out line should not be empty') })
 
   return (
     <div className="space-y-6">
-      <SettingCard title="Opt-in sources" description="Where customers can give consent. The source is stored with each opt-in, with date and time." onSave={() => toast.success('Opt-in sources saved')}>
-        {sources.map((s) => (
-          <div key={s.id} className="flex items-center gap-2">
-            <Checkbox id={`src-${s.id}`} checked={s.on} onCheckedChange={(c) => setSources((x) => x.map((y) => (y.id === s.id ? { ...y, on: !!c } : y)))} />
-            <Label htmlFor={`src-${s.id}`}>{s.label}</Label>
-          </div>
-        ))}
-        <p className="text-xs text-muted-foreground">Marketing goes only to opted-in customers. Order updates go to every customer with an order.</p>
-      </SettingCard>
+      <GroupGate form={form}>
+        {(c) => (
+          <>
+            <SettingCard title="Opt-in sources" description="Where customers can give consent. The source is stored with each opt-in, with date and time.">
+              {(Object.keys(sourceLabels) as (keyof ConsentValue['sources'])[]).map((id) => (
+                <div key={id} className="flex items-center gap-2">
+                  <Checkbox id={`src-${id}`} checked={c.sources[id]} onCheckedChange={(on) => form.set((d) => ({ ...d, sources: { ...d.sources, [id]: !!on } }))} />
+                  <Label htmlFor={`src-${id}`}>{sourceLabels[id]}</Label>
+                </div>
+              ))}
+              <p className="text-xs text-muted-foreground">Marketing goes only to opted-in customers. Order updates go to every customer with an order.</p>
+            </SettingCard>
 
-      <SettingCard title="Unsubscribe wording" description="Shown on the unsubscribe page and added to marketing messages." onSave={() => (subject.trim() && body.trim() ? toast.success('Unsubscribe wording saved') : toast.error('Heading and message should not be empty'))}>
-        <FieldRow label="Page heading" htmlFor="un-head" error={!subject.trim() ? 'Heading should not be empty' : undefined}><Input id="un-head" value={subject} onChange={(e) => setSubject(e.target.value)} /></FieldRow>
-        <FieldRow label="Confirmation message" htmlFor="un-body"><Textarea id="un-body" rows={3} value={body} onChange={(e) => setBody(e.target.value)} /></FieldRow>
-        <FieldRow label="SMS / WhatsApp opt-out line" htmlFor="un-sms" hint="Added automatically to marketing messages."><Input id="un-sms" value={stopText} onChange={(e) => setStopText(e.target.value)} /></FieldRow>
-        <div className="rounded-md border p-4">
-          <p className="text-xs text-muted-foreground">Preview</p>
-          <p className="mt-1 font-medium">{subject}</p>
-          <p className="mt-1 text-sm text-muted-foreground">{body}</p>
-        </div>
-      </SettingCard>
+            <SettingCard title="Unsubscribe wording" description="Shown on the unsubscribe page and added to marketing messages.">
+              <FieldRow label="Page heading" htmlFor="un-head" error={!c.unsubscribe.heading.trim() ? 'Heading should not be empty' : undefined}><Input id="un-head" value={c.unsubscribe.heading} onChange={(e) => form.set((d) => ({ ...d, unsubscribe: { ...d.unsubscribe, heading: e.target.value } }))} /></FieldRow>
+              <FieldRow label="Confirmation message" htmlFor="un-body"><Textarea id="un-body" rows={3} value={c.unsubscribe.message} onChange={(e) => form.set((d) => ({ ...d, unsubscribe: { ...d.unsubscribe, message: e.target.value } }))} /></FieldRow>
+              <FieldRow label="SMS / WhatsApp opt-out line" htmlFor="un-sms" hint="Added automatically to marketing messages."><Input id="un-sms" value={c.unsubscribe.stop_line} onChange={(e) => form.set((d) => ({ ...d, unsubscribe: { ...d.unsubscribe, stop_line: e.target.value } }))} /></FieldRow>
+              <div className="rounded-md border p-4">
+                <p className="text-xs text-muted-foreground">Preview</p>
+                <p className="mt-1 font-medium">{c.unsubscribe.heading}</p>
+                <p className="mt-1 text-sm text-muted-foreground">{c.unsubscribe.message}</p>
+              </div>
+            </SettingCard>
+            <SaveBar form={form} />
+          </>
+        )}
+      </GroupGate>
 
-      <SettingCard
-        title="Suppression list"
-        description="Numbers and emails that must never be messaged. Hard bounces and STOP replies are added automatically."
-        action={<Button size="sm" variant="outline" onClick={() => (list.length ? toast.success('Suppression list exported. The export is logged.') : toast.info('The suppression list is empty, nothing to export'))}><Download /> Export CSV</Button>}
-      >
-        <div className="flex flex-wrap items-start gap-2">
-          <div className="flex-1 space-y-1.5">
-            <Input aria-label="Phone number or email to suppress" placeholder="03xx xxxxxxx or an email address" value={entry} onChange={(e) => { setEntry(e.target.value); setEntryError(undefined) }} onKeyDown={(e) => e.key === 'Enter' && addEntry()} aria-invalid={!!entryError} />
-            {entryError && <p role="alert" className="text-xs text-destructive">{entryError}</p>}
-          </div>
-          <Button onClick={addEntry}><Plus /> Add to list</Button>
-          <Input aria-label="Search suppression list" className="w-56 sm:ml-auto" placeholder="Search list" value={q} onChange={(e) => setQ(e.target.value)} />
-        </div>
-        <Table>
-          <TableHeader><TableRow><TableHead>Contact</TableHead><TableHead>Type</TableHead><TableHead>Reason</TableHead><TableHead>Added</TableHead><TableHead className="w-10"><span className="sr-only">Actions</span></TableHead></TableRow></TableHeader>
-          <TableBody>
-            {shown.map((x) => (
-              <TableRow key={x.id}>
-                <TableCell className="font-medium">{x.value}</TableCell>
-                <TableCell><Badge variant="outline">{x.kind}</Badge></TableCell>
-                <TableCell>{x.reason}</TableCell>
-                <TableCell className="tabular-nums">{x.added}</TableCell>
-                <TableCell><Button variant="ghost" size="icon-sm" aria-label={`Remove ${x.value} from suppression list`} onClick={() => { setList((l) => l.filter((y) => y.id !== x.id)); toast('Removed from suppression list (logged)') }}><Trash2 /></Button></TableCell>
-              </TableRow>
-            ))}
-            {shown.length === 0 && <TableRow className="hover:bg-transparent"><TableCell colSpan={5}><EmptyState title={q ? 'No matching entries' : 'The suppression list is empty'} description={q ? 'Check the spelling or clear the search.' : 'Add a phone number or email above to stop all messages to it.'} action={q ? <Button variant="outline" onClick={() => setQ('')}>Clear search</Button> : undefined} /></TableCell></TableRow>}
-          </TableBody>
-        </Table>
-        <p className="text-xs text-muted-foreground">{fmtNum(list.length)} contacts are suppressed in total. Customer data export and deletion requests are logged.</p>
-      </SettingCard>
+      <SuppressionCard />
     </div>
+  )
+}
+
+function SuppressionCard() {
+  const [q, setQ] = useState('')
+  const [entry, setEntry] = useState('')
+  const [entryError, setEntryError] = useState<string>()
+  const [busy, setBusy] = useState(false)
+  const list = useApiQuery<{ items: Suppressed[]; total: number }>(withQuery('/api/admin/settings/suppression', { q: q.trim() }))
+  const items = list.data?.items ?? []
+
+  async function addEntry() {
+    const v = entry.trim()
+    if (!v) { setEntryError('Enter a phone number or email'); return }
+    setBusy(true)
+    const r = await api.post('/api/admin/settings/suppression', { value: v })
+    setBusy(false)
+    if (!r.ok) { setEntryError(r.error); return }
+    setEntry(''); setEntryError(undefined); list.reload()
+    toast.success('Added to suppression list. Takes effect immediately.')
+  }
+
+  async function remove(x: Suppressed) {
+    const r = await api.del(`/api/admin/settings/suppression/${x.id}`)
+    if (!r.ok) { toast.error(r.error); return }
+    list.reload(); toast('Removed from suppression list (logged)')
+  }
+
+  return (
+    <SettingCard
+      title="Suppression list"
+      description="Numbers and emails that must never be messaged. Hard bounces and STOP replies are added automatically."
+      action={<Button size="sm" variant="outline" nativeButton={false} render={<a href="/api/admin/settings/suppression/export" download />} onClick={() => toast.info('Export started. The export is logged.')}><Download /> Export CSV</Button>}
+    >
+      <div className="flex flex-wrap items-start gap-2">
+        <div className="flex-1 space-y-1.5">
+          <Input aria-label="Phone number or email to suppress" placeholder="03xx xxxxxxx or an email address" value={entry} onChange={(e) => { setEntry(e.target.value); setEntryError(undefined) }} onKeyDown={(e) => e.key === 'Enter' && void addEntry()} aria-invalid={!!entryError} />
+          {entryError && <p role="alert" className="text-xs text-destructive">{entryError}</p>}
+        </div>
+        <Button disabled={busy} onClick={() => void addEntry()}><Plus /> Add to list</Button>
+        <Input aria-label="Search suppression list" className="w-56 sm:ml-auto" placeholder="Search list" value={q} onChange={(e) => setQ(e.target.value)} />
+      </div>
+      {list.loading && !list.data ? (
+        <div className="space-y-2" aria-busy="true"><Skeleton className="h-9 w-full" /><Skeleton className="h-9 w-full" /><Skeleton className="h-9 w-full" /></div>
+      ) : list.error && !list.data ? (
+        <ErrorState title="Could not load the suppression list" description={list.error} onRetry={list.reload} />
+      ) : (
+        <>
+          <Table>
+            <TableHeader><TableRow><TableHead>Contact</TableHead><TableHead>Type</TableHead><TableHead>Reason</TableHead><TableHead>Added</TableHead><TableHead className="w-10"><span className="sr-only">Actions</span></TableHead></TableRow></TableHeader>
+            <TableBody>
+              {items.map((x) => (
+                <TableRow key={x.id}>
+                  <TableCell className="font-medium">{showValue(x)}</TableCell>
+                  <TableCell><Badge variant="outline" className="capitalize">{x.type}</Badge></TableCell>
+                  <TableCell>{reasonLabel[x.reason] ?? x.reason}</TableCell>
+                  <TableCell className="tabular-nums">{x.at.slice(0, 10)}</TableCell>
+                  <TableCell><Button variant="ghost" size="icon-sm" aria-label={`Remove ${showValue(x)} from suppression list`} onClick={() => void remove(x)}><Trash2 /></Button></TableCell>
+                </TableRow>
+              ))}
+              {items.length === 0 && <TableRow className="hover:bg-transparent"><TableCell colSpan={5}><EmptyState title={q ? 'No matching entries' : 'The suppression list is empty'} description={q ? 'Check the spelling or clear the search.' : 'Add a phone number or email above to stop all messages to it.'} action={q ? <Button variant="outline" onClick={() => setQ('')}>Clear search</Button> : undefined} /></TableCell></TableRow>}
+            </TableBody>
+          </Table>
+          <p className="text-xs text-muted-foreground">{fmtNum(list.data?.total ?? 0)} contacts are suppressed in total. Customer data export and deletion requests are logged.</p>
+        </>
+      )}
+    </SettingCard>
   )
 }

@@ -3,50 +3,46 @@
 import { TODAY } from '@/lib/dates'
 import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { RefreshCw } from 'lucide-react'
+import { Info, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { channelMeta } from '@/components/app/channel'
 import { Field } from '@/components/app/field'
-import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
-import { Progress } from '@/components/ui/progress'
-import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { segments } from '@/data/collections'
 import { fmtNum } from '@/lib/format'
 import type { Channel } from '@/data/types'
 import { RULE_DEFAULTS } from '@/data/rates'
 import { interpret, suggestName } from '@/features/audience/ai'
-import { computeAudience, ruleText } from '@/features/audience/rules'
-import { saveSegment } from '@/features/audience/store'
+import { ruleText } from '@/features/audience/rules'
+import { previewAudience, saveSegment, useSegmentDefs, type Reach, type SegmentDef } from '@/features/audience/store'
 import { draftStore, emptyDraft, isUrdu, smsStats } from '@/features/campaigns/data'
 import { ToggleRow } from '@/features/settings/shared'
 import { textProps } from './urdu'
 import { SimpleSelect } from '@/components/app/simple-select'
 
+// Closest ready-made segment for a brief, by the segment's name (ready-made segments are created with these names).
 const keywordSegments: [RegExp, string][] = [
-  [/win.?back|haven.t (ordered|bought)|miss|60\+?\s*days/i, 's10'],
-  [/lapsed|stopp|inactive/i, 's5'],
-  [/at.?risk|slipping/i, 's4'],
-  [/vip|top|best customers|spend the most|big spend/i, 's3'],
-  [/cart|abandon/i, 's6'],
-  [/new (customer|subscriber|signup)|first order|welcome/i, 's1'],
-  [/never bought|signed up|subscribers?/i, 's9'],
-  [/cod|refus|return/i, 's7'],
-  [/repeat|loyal|3\+|again/i, 's2'],
+  [/win.?back|haven.t (ordered|bought)|miss|60\+?\s*days|lapsed|stopp|inactive/i, 'Lapsed'],
+  [/at.?risk|slipping/i, 'At risk'],
+  [/vip|top|best customers|spend the most|big spend/i, 'VIP'],
+  [/cart|abandon/i, 'Cart abandoners'],
+  [/new (customer|subscriber|signup)|first order|welcome/i, 'New customers'],
+  [/never bought|signed up|subscribers?/i, 'Never bought'],
+  [/cod|refus|return/i, 'High COD risk'],
+  [/repeat|loyal|3\+|again/i, 'Repeat buyers'],
 ]
 
-const steps = ['Reading your brief', 'Matching customers', 'Choosing channel and timing', 'Writing a first draft']
 const tones = ['Friendly', 'Urgent', 'Short'] as const
 
-function pickSegment(audience: string, launch: string) {
+function pickSegment(list: SegmentDef[], audience: string, launch: string): SegmentDef | undefined {
   const text = `${audience} ${launch}`
   const hit = keywordSegments.find(([re]) => re.test(text))
-  return segments.find((s) => s.id === (hit ? hit[1] : 's2')) ?? segments[0]
+  return list.find((x) => x.name === (hit ? hit[1] : 'Repeat buyers')) ?? list[0]
 }
 
 /** Per-channel first draft. SMS has no opt-out line in the text because the wizard adds it. */
@@ -73,7 +69,7 @@ export function AssistantDialog({ open, onOpenChange, launch, audience }: { open
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Campaign assistant</DialogTitle>
-          <DialogDescription>Here is a first draft based on your brief. Adjust anything before creating the campaign.</DialogDescription>
+          <DialogDescription>A first draft built from your brief with simple rules. Adjust anything before creating the campaign.</DialogDescription>
         </DialogHeader>
         {open && <AssistantBody launch={launch} audience={audience} onClose={() => onOpenChange(false)} />}
       </DialogContent>
@@ -83,34 +79,40 @@ export function AssistantDialog({ open, onOpenChange, launch, audience }: { open
 
 function AssistantBody({ launch, audience, onClose }: { launch: string; audience: string; onClose: () => void }) {
   const router = useRouter()
-  const [step, setStep] = useState(0)
-  const ready = step >= steps.length
+  const segs = useSegmentDefs()
   const brief = (audience.trim() || launch).trim()
-  // Run the brief through the same engine as the segment builder, so the rules and the count are real.
+  // The brief is read by keyword rules (the segment builder's reader), not by an AI model. The count comes from the server.
   const aiReply = useMemo(() => (isUrdu(brief) ? null : interpret(brief, [])), [brief])
   const aiRules = aiReply?.rules && aiReply.rules.length ? aiReply.rules : null
-  const aiAudience = useMemo(() => (aiRules ? computeAudience(aiRules) : null), [aiRules])
-  const fallback = useMemo(() => pickSegment(audience, launch), [audience, launch])
-  const [segmentId, setSegmentId] = useState<string>(aiRules ? 'ai' : fallback.id)
+  const fallback = pickSegment(segs, audience, launch)
+  const [segmentId, setSegmentId] = useState<string>(aiRules ? 'ai' : '')
   const [channel, setChannel] = useState<Channel>('whatsapp')
   const [tone, setTone] = useState<(typeof tones)[number]>('Friendly')
   const [message, setMessage] = useState(() => writeDraft(launch, 'Friendly', 'whatsapp'))
   const [sendTime, setSendTime] = useState('Today 7:00 PM')
   const [voucher, setVoucher] = useState(true)
   const [ab, setAb] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [ai, setAi] = useState<{ size: number; reach: Reach; complete: boolean } | null>(null)
+  const [aiError, setAiError] = useState<string | null>(null)
 
   useEffect(() => {
-    if (ready) return
-    const t = setTimeout(() => setStep((s) => s + 1), 550)
-    return () => clearTimeout(t)
-  }, [step, ready])
+    if (!aiRules) return
+    let live = true
+    void previewAudience(aiRules).then((r) => {
+      if (!live) return
+      if (r.ok) { setAi({ size: r.data.size, reach: r.data.reach, complete: r.data.complete }); setAiError(null) } else setAiError(r.error)
+    })
+    return () => { live = false }
+  }, [aiRules])
 
-  const seed = segments.find((s) => s.id === segmentId)
-  const useAi = segmentId === 'ai' && !!aiRules && !!aiAudience
-  const total = useAi ? aiAudience.total : (seed ?? fallback).size
+  const effectiveId = segmentId || fallback?.id || ''
+  const seed = segs.find((x) => x.id === effectiveId)
+  const useAi = segmentId === 'ai' && !!aiRules && !!ai
+  const total = useAi ? ai.size : seed?.size ?? 0
   const reach = useAi
-    ? (channel === 'popup' ? aiAudience.total : channel === 'push' ? aiAudience.reach.push : aiAudience.reach[channel])
-    : channel === 'popup' ? (seed ?? fallback).size : (seed ?? fallback).reach[channel]
+    ? (channel === 'popup' ? ai.size : ai.reach[channel])
+    : channel === 'popup' ? seed?.size ?? 0 : seed?.reach[channel] ?? 0
   const sms = smsStats(message, true)
 
   const regenerate = (nextTone = tone, nextChannel = channel) => {
@@ -118,27 +120,17 @@ function AssistantBody({ launch, audience, onClose }: { launch: string; audience
     toast.success('Draft rewritten')
   }
 
-  if (!ready) {
-    return (
-      <div className="space-y-4 py-2">
-        <Progress aria-label="Drafting progress" value={((step + 1) / steps.length) * 100} />
-        <ul className="space-y-2 text-sm" aria-live="polite">
-          {steps.map((s, i) => (
-            <li key={s} className={i <= step ? 'text-foreground' : 'text-muted-foreground'}>{i < step ? 'Done · ' : i === step ? 'Working · ' : ''}{s}</li>
-          ))}
-        </ul>
-        <Skeleton className="h-20 w-full" />
-      </div>
-    )
-  }
-
   /** Build a real campaign draft and hand it to the wizard. */
-  function createCampaign() {
-    let segId = segmentId
+  async function createCampaign() {
+    let segId = effectiveId
     if (useAi && aiRules) {
-      const def = saveSegment({ name: `AI: ${suggestName(aiRules) || 'Assistant audience'}`, description: `Built by the AI assistant from: "${brief}"`, rules: aiRules })
-      segId = def.id
+      setBusy(true)
+      const r = await saveSegment({ name: `Assistant: ${suggestName(aiRules) || 'audience'}`, description: `Built from the brief: "${brief}"`, rules: aiRules })
+      setBusy(false)
+      if (!r.ok) return toast.error(r.error)
+      segId = r.data.id
     }
+    if (!segId) return toast.error('Choose an audience first.')
     const when = SEND_TIMES[sendTime]
     const d = emptyDraft(channel)
     d.name = (launch.trim() || 'AI campaign').slice(0, 60)
@@ -150,20 +142,25 @@ function AssistantBody({ launch, audience, onClose }: { launch: string; audience
     if (channel === 'email') d.content.email = { ...d.content.email, subject: topic.slice(0, 80), preheader: 'Open to see what is new', voucher, voucherExpiryDays: 5 }
     if (channel === 'push') d.content.push = { ...d.content.push, title: topic.slice(0, 60), message: message.slice(0, 170) }
     if (channel === 'popup') d.content.popup = { ...d.content.popup, popupName: topic.slice(0, 50) }
-    draftStore.setPending(channel, { draft: d, saved: [false, false, false, false, false], step: 0, aiPrompt: brief || launch })
-    toast.success('Draft prepared by the AI assistant. Review each step before publishing.')
+    draftStore.setPending(channel, { draft: d, saved: [false, false, false, false, false], step: 0, aiPrompt: undefined })
+    toast.success('Draft prepared. Review each step before publishing.')
     onClose()
     router.push(`/campaigns/new/${channel}?ai=1&segment=${segId}`)
   }
 
   const segmentOptions = [
     ...(aiRules ? [{ value: 'ai', label: 'Built from your brief' }] : []),
-    ...segments.map((s) => ({ value: s.id, label: s.name })),
+    ...segs.map((x) => ({ value: x.id, label: x.name })),
   ]
 
   return (
     <>
       <div className="space-y-4">
+        <Alert>
+          <Info />
+          <AlertTitle>The assistant is not connected to an AI model yet</AlertTitle>
+          <AlertDescription>This draft comes from fixed templates and keyword rules. The audience count is real, but the wording is a starting point to rewrite yourself.</AlertDescription>
+        </Alert>
         <div className="rounded-md bg-muted p-3 text-sm">
           <p className="text-xs text-muted-foreground">Your brief</p>
           <p {...textProps(launch, "mt-1")}>{launch.trim() || 'A new campaign'}</p>
@@ -180,7 +177,7 @@ function AssistantBody({ launch, audience, onClose }: { launch: string; audience
 
         <div className="grid grid-cols-2 gap-3">
           <Field label="Audience">
-            <SimpleSelect aria-label="Audience" className="w-full" value={segmentId} onChange={setSegmentId} options={segmentOptions} />
+            <SimpleSelect aria-label="Audience" className="w-full" value={segmentId || effectiveId} onChange={setSegmentId} options={segmentOptions} />
           </Field>
           <Field label="Channel">
             <SimpleSelect
@@ -196,10 +193,11 @@ function AssistantBody({ launch, audience, onClose }: { launch: string; audience
           </Field>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          <Badge variant="secondary">{fmtNum(total)} customers</Badge>
+          <Badge variant="secondary">{segmentId === 'ai' && !ai && !aiError ? 'Counting...' : `${fmtNum(total)} customers`}</Badge>
           <Badge variant="outline">{fmtNum(reach)} reachable on {channelMeta[channel].label}</Badge>
-          <span className="text-xs text-muted-foreground">{useAi ? 'Counted live from your customer data.' : (seed ?? fallback).description}</span>
+          <span className="text-xs text-muted-foreground">{useAi ? (ai?.complete === false ? 'Counted live from the first part of your customer data.' : 'Counted live from your customer data.') : seed?.description}</span>
         </div>
+        {segmentId === 'ai' && aiError && <p role="alert" className="text-xs text-destructive">Could not count this audience: {aiError}</p>}
         {useAi && aiRules && <div className="flex flex-wrap gap-1">{aiRules.map((r) => <Badge key={r.id} variant="outline">{ruleText(r)}</Badge>)}</div>}
 
         <div className="space-y-1.5">
@@ -219,7 +217,7 @@ function AssistantBody({ launch, audience, onClose }: { launch: string; audience
         <div className="space-y-1.5">
           <Label>Suggested send time</Label>
           <SimpleSelect aria-label="Suggested send time" className="w-full" value={sendTime} onChange={setSendTime} options={Object.keys(SEND_TIMES).map((t) => ({ value: t, label: t }))} />
-          <p className="text-xs text-muted-foreground">Evening slots had the highest reads over the last 30 days. Quiet hours ({RULE_DEFAULTS.quietFrom} to {RULE_DEFAULTS.quietTo}) are respected.</p>
+          <p className="text-xs text-muted-foreground">These are fixed options, not a prediction. Quiet hours ({RULE_DEFAULTS.quietFrom} to {RULE_DEFAULTS.quietTo}) are respected when the campaign sends.</p>
         </div>
 
         <div className="space-y-3 border-t pt-4">
@@ -237,12 +235,12 @@ function AssistantBody({ launch, audience, onClose }: { launch: string; audience
           variant="outline"
           onClick={() => {
             onClose()
-            router.push(useAi ? '/audience/segments/new' : `/audience/segments/${(seed ?? fallback).id}`)
+            router.push(useAi || !seed ? '/audience/segments/new' : `/audience/segments/${seed.id}`)
           }}
         >
           Edit audience
         </Button>
-        <Button onClick={createCampaign}>Create campaign</Button>
+        <Button onClick={() => void createCampaign()} disabled={busy}>Create campaign</Button>
       </DialogFooter>
     </>
   )

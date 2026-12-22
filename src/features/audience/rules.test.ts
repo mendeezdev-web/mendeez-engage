@@ -1,40 +1,44 @@
 import { describe, expect, it } from 'vitest'
-import { attr, ev, matchRules, registerSegments, ruleText } from './rules'
-import type { Rule, SegRule } from './rules'
-import type { Profile } from './pool'
+import { ATTRS, ATTR_OPS, attr, ev, newAttrRule, ruleText } from './rules'
+import { narrowSuggestions, interpret } from './ai'
 
-const person = (p: Record<string, unknown> = {}) => ({ city: 'Karachi', gender: 'female', totalOrders: 0, ev: [], ...p }) as unknown as Profile
-const or = (r: Rule): Rule => ({ ...r, join: 'or' })
-
-describe('matchRules', () => {
-  it('binds AND tighter than OR', () => {
-    // city Lahore AND orders >= 2 OR female  ==  (Lahore AND 2+) OR female
-    const rules = [attr('city', 'is', 'Lahore'), attr('total_orders', '>=', '2'), or(attr('gender', 'is', 'female'))]
-    expect(matchRules(rules, person())).toBe(true)
-    expect(matchRules(rules, person({ gender: 'male' }))).toBe(false)
-  })
-
-  it('"at least 0 times" counts zero, and the label keeps the clause', () => {
+describe('ruleText', () => {
+  it('"at least 0 times" keeps the clause, the default "at least 1" does not', () => {
     const r = ev('did', 'Complete Order')
     r.occurred = { op: '>=', n: 0 }
-    expect(matchRules([r], person())).toBe(true)
     expect(ruleText(r)).toContain('Occurred: at least 0 times')
     r.occurred = { op: '>=', n: 1 }
     expect(ruleText(r)).not.toContain('Occurred')
   })
 
-  it('a time window with from === to matches that hour only', () => {
-    const r = ev('did', 'Page Viewed')
-    r.time = { from: 9, to: 9 }
-    const at = (h: number) => person({ ev: [{ n: 'Page Viewed', d: 1, h, p: {} }] })
-    expect(matchRules([r], at(9))).toBe(true)
-    expect(matchRules([r], at(10))).toBe(false)
+  it('describes attribute rules in words', () => {
+    expect(ruleText(attr('total_orders', '>=', '2'))).toBe('Have Attribute: Total orders, Value: ≥ 2')
+    expect(ruleText(attr('last_order', 'older', '120'))).toContain('more than 120 days ago')
+    expect(ruleText({ id: 'x', join: 'and', type: 'segment', segmentId: 's1' }, () => 'VIP')).toBe('In Segment: VIP')
   })
+})
 
-  it('stops a segment that references itself', () => {
-    const self: SegRule = { id: 'r', join: 'and', type: 'segment', segmentId: 'loop' }
-    registerSegments([{ id: 'loop', rules: [self] }])
-    expect(matchRules([self], person())).toBe(false)
-    registerSegments([])
+describe('builder catalogue', () => {
+  it('every attribute starts with a valid condition', () => {
+    for (const a of ATTRS) {
+      const r = newAttrRule(a.key)
+      expect(ATTR_OPS[a.type].some((o) => o.op === r.op)).toBe(true)
+    }
+  })
+})
+
+describe('assistant', () => {
+  it('turns plain words into rules and leaves counting to the server', () => {
+    const reply = interpret('women in Lahore who spent over Rs 20,000', [])
+    expect(reply.rules?.map((r) => ruleText(r))).toEqual(expect.arrayContaining(['Have Attribute: City, Value: is Lahore', 'Have Attribute: Gender, Value: is female']))
+    expect(Object.keys(reply).sort()).toEqual(['rules', 'steps', 'suggestions', 'text']) // no audience size: only the server counts
+    expect(reply.text).not.toMatch(/\d+ customers/)
+  })
+  it('says so when nothing is recognised', () => {
+    expect(interpret('xyzzy', []).rules).toBeNull()
+  })
+  it('suggestions skip what the rules already cover', () => {
+    const labels = narrowSuggestions([attr('city', 'is', 'Lahore')]).map((s) => s.label)
+    expect(labels).not.toContain('In Lahore')
   })
 })

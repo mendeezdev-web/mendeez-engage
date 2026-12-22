@@ -1,4 +1,17 @@
-// CSV / Excel helpers and phone normalisation for the audience area (browser only).
+// CSV / Excel helpers, phone normalisation and date formatting for the audience area (browser only).
+
+/** "2026-12-20..." -> "20 Dec 2026". Dates are calendar days, shown in UTC so they never shift. */
+export const fmtDate = (iso?: string | null) => {
+  if (!iso) return '—'
+  const d = new Date(iso.length === 10 ? iso + 'T00:00:00Z' : iso)
+  return Number.isNaN(d.getTime()) ? '—' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Karachi' })
+}
+/** "2026-12-20T09:05:00Z" -> "20 Dec 2026, 14:05" (Pakistan time) */
+export const fmtDateTime = (iso?: string | null) => {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Karachi' })
+}
 
 export function parseCsv(text: string): string[][] {
   const src = text.replace(/^\ufeff/, '')

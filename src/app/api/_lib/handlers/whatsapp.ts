@@ -80,14 +80,14 @@ async function handleInbound(env: Env, db: Db, m: WaMessage, profileName?: strin
 }
 
 async function upsertConversation(env: Env, db: Db, a: { customerId: string | null; phone: string; campaignId: string | null; at: Date }): Promise<{ id: string }> {
-  const open = await db.select<{ id: string; unread: number; status: string }>('conversations', { where: { wa_phone: a.phone, status: { neq: 'closed' } }, limit: 1 })
+  const open = await db.select<{ id: string; unread: number; status: string }>('conversations', { where: { channel: 'whatsapp', external_id: a.phone, status: { neq: 'closed' } }, limit: 1 })
   if (open[0]) {
     await db.update('conversations', { id: open[0].id }, { last_message_at: a.at.toISOString(), last_inbound_at: a.at.toISOString(), unread: open[0].unread + 1, ...(a.customerId ? { customer_id: a.customerId } : {}) })
     return open[0]
   }
   const rows = await db.insert<{ id: string }>('conversations', {
-    customer_id: a.customerId, wa_phone: a.phone, channel: 'whatsapp', status: env.CHATBOT_FORWARD_URL ? 'bot' : 'open', campaign_id: a.campaignId,
+    customer_id: a.customerId, wa_phone: a.phone, external_id: a.phone, channel: 'whatsapp', status: env.CHATBOT_FORWARD_URL ? 'bot' : 'open', campaign_id: a.campaignId,
     last_message_at: a.at.toISOString(), last_inbound_at: a.at.toISOString(), unread: 1,
-  }, { onConflict: 'wa_phone', ignoreDuplicates: true }).catch(() => [] as Array<{ id: string }>)
-  return rows[0] ?? (await one<{ id: string }>(db, 'conversations', { wa_phone: a.phone, status: { neq: 'closed' } }))!
+  }).catch(() => [] as Array<{ id: string }>) // a concurrent webhook may have created it first (unique open conversation per channel + external_id)
+  return rows[0] ?? (await one<{ id: string }>(db, 'conversations', { channel: 'whatsapp', external_id: a.phone, status: { neq: 'closed' } }))!
 }

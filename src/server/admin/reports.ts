@@ -528,7 +528,7 @@ export interface ChecklistItem { id: string; label: string; done: boolean; href:
 export function buildChecklist(f: { supabase: boolean; channels: ChannelSetup; customers: number; campaigns: number; events: number }): ChecklistItem[] {
   return [
     { id: 'supabase', label: 'Database connected', done: f.supabase, href: null },
-    { id: 'channels', label: 'Connect a messaging channel (WhatsApp, SMS, email or push)', done: f.channels.whatsapp || f.channels.sms || f.channels.email || f.channels.push, href: '/settings/channels' },
+    { id: 'channels', label: 'Connect a messaging channel (WhatsApp, SMS or email)', done: f.channels.whatsapp || f.channels.sms || f.channels.email, href: '/settings/channels' },
     { id: 'shopify', label: 'Connect Shopify', done: f.channels.shopify, href: '/settings/store' },
     { id: 'customers', label: 'Import your first customers', done: f.customers > 0, href: '/audience/upload' },
     { id: 'events', label: 'Receive your first tracked event', done: f.events > 0, href: '/settings/store' },
@@ -665,7 +665,7 @@ export interface SuggestionFacts {
 export function deriveSuggestions(f: SuggestionFacts): Suggestion[] {
   const out: Suggestion[] = []
   if (f.customers === 0) out.push({ id: 'import', title: 'Import your customers', detail: 'Nothing can be sent until there are customers with consent. Upload a CSV or connect Shopify.', href: '/audience/upload' })
-  if (!f.channelsConfigured) out.push({ id: 'channel', title: 'Connect a messaging channel', detail: 'No WhatsApp, SMS, email or push provider has its server settings filled in yet.', href: '/settings/channels' })
+  if (!f.channelsConfigured) out.push({ id: 'channel', title: 'Connect a messaging channel', detail: 'No WhatsApp, SMS or email provider has its server settings filled in yet.', href: '/settings/channels' })
   if (f.customers > 0 && f.campaigns === 0) out.push({ id: 'first-campaign', title: 'Create your first campaign', detail: `You have ${f.customers.toLocaleString('en-PK')} customers and no campaigns yet.`, href: '/campaigns' })
   if (f.lapsed > 0) out.push({ id: 'lapsed', title: `Win back ${f.lapsed.toLocaleString('en-PK')} lapsed customers`, detail: 'They have not ordered in 120+ days. A win-back offer is the usual first move.', href: '/audience/segments' })
   if (f.atRisk > 0) out.push({ id: 'at-risk', title: `${f.atRisk.toLocaleString('en-PK')} customers are at risk`, detail: 'Their last order was 60 to 120 days ago: remind them before they lapse.', href: '/audience/segments' })

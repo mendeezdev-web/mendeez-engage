@@ -253,7 +253,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
   {
     id: 'browse-abandonment', name: 'Browse abandonment', category: 'Revenue recovery',
     description: 'Follow up with the exact product a visitor viewed repeatedly but never added to the cart.',
-    trigger: 'Viewed a product 2+ times, no add to cart in 24 hours', messages: 'Email with that product', type: 'event', channels: ['email', 'push'],
+    trigger: 'Viewed a product 2+ times, no add to cart in 24 hours', messages: 'Email with that product, or WhatsApp if there is no email consent', type: 'event', channels: ['email', 'whatsapp'],
     settings: { event: 'Product Viewed', goalEvent: 'Added to Cart', goalWindowAmount: 2, exitEvents: ['Added to Cart'], exitOnGoal: true, allowReentry: true, reentryAmount: 14, reentryUnit: 'days' },
     build: () => g(
       [
@@ -261,7 +261,7 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
         waitEv('w1', 'Added to Cart', 24, 'hours', 'Wait 24 hours for add to cart'),
         cond('c1', 'Has email consent?', 'Channel consent: Email', 'is', 'Yes'),
         send('s1', 'Email: still looking at this?', 'email', 'Still thinking about {{product}}? Here it is again, plus a few similar picks.', { subject: 'Still thinking about {{product}}?' }),
-        send('s2', 'Push: back to the product', 'push', '{{product}} is waiting for you. Tap to view.'),
+        send('s2', 'WhatsApp: back to the product', 'whatsapp', 'Hi {{name}}, {{product}} is still waiting for you: {{product_link}}', { templateName: 'browse_abandonment' }),
         exit(),
       ],
       [E('t', 'w1'), edge('w1', 'yes', 'x'), edge('w1', 'no', 'c1'), edge('c1', 'yes', 's1'), edge('c1', 'no', 's2'), E('s1', 'x'), E('s2', 'x')],
@@ -343,14 +343,14 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
   {
     id: 'price-drop', name: 'Price drop', category: 'Revenue recovery',
     description: 'Tell customers when a product they viewed or wishlisted goes on sale.',
-    trigger: 'A viewed or wishlisted product goes on sale', messages: 'WhatsApp when the price drops', type: 'event', channels: ['whatsapp', 'push'],
+    trigger: 'A viewed or wishlisted product goes on sale', messages: 'WhatsApp when the price drops, or email if there is no WhatsApp consent', type: 'event', channels: ['whatsapp', 'email'],
     settings: { event: 'Product Price Dropped', goalEvent: 'Complete Order', goalWindowAmount: 3, exitEvents: ['Complete Order'], exitOnGoal: true },
     build: () => g(
       [
         trig('Product Price Dropped', 'Price dropped'),
         cond('c1', 'Has WhatsApp consent?', 'Channel consent: WhatsApp', 'is', 'Yes'),
         send('s1', 'WhatsApp: price drop', 'whatsapp', '{{product}} just dropped from Rs {{old_price}} to Rs {{price}}! {{product_link}}', { templateName: 'price_drop' }),
-        send('s2', 'Push: price drop', 'push', '{{product}} is now Rs {{price}}. Tap to shop.'),
+        send('s2', 'Email: price drop', 'email', '{{product}} just dropped from Rs {{old_price}} to Rs {{price}}. Shop it here: {{product_link}}', { subject: '{{product}} is now Rs {{price}}' }),
         exit(),
       ],
       [E('t', 'c1'), edge('c1', 'yes', 's1'), edge('c1', 'no', 's2'), E('s1', 'x'), E('s2', 'x')],
